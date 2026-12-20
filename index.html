@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Chain Mayhem 1.5 • Ironvale</title>
+<link rel="stylesheet" href="style.css"></head>
+<body>
+<canvas id="world"></canvas><canvas id="hud"></canvas>
+<div id="lobby">
+ <section id="left">
+ <svg id="logo" viewBox="-12 -4 420 194" role="img" aria-label="Chain Mayhem">
+ <defs>
+ <linearGradient id="silver" x2="0" y2="1"><stop stop-color="white"/><stop offset=".54" stop-color="#faffff"/><stop offset="1" stop-color="#a4dafa"/></linearGradient>
+ <linearGradient id="gold" x2="0" y2="1"><stop stop-color="#fff58f"/><stop offset=".45" stop-color="#ffcc31"/><stop offset="1" stop-color="#ff8b13"/></linearGradient>
+ <g id="title" transform="translate(29 0) skewX(-10)">
+ <text textLength="273" lengthAdjust="spacingAndGlyphs" x="42" y="78" stroke-width="3" fill="url(#silver)" stroke="url(#silver)">CHAIN</text>
+ <text textLength="376" lengthAdjust="spacingAndGlyphs" x="2" y="163" stroke-width="3" fill="url(#gold)" stroke="url(#gold)">MAYHEM</text>
+ </g>
+ <filter id="edge" x="-20%" y="-20%" width="140%" height="160%"><feMorphology in="SourceAlpha" operator="dilate" radius="5" result="stroke"/><feOffset dy="7"/><feFlood flood-color="#050f24"/><feComposite in2="stroke" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+ </defs>
+ <g transform="rotate(-4 200 90)" filter="url(#edge)">
+ <path fill="#ffb616" d="M14 38l32 16 1 9zM25 17l24 24 3-13zM354 28l38-17-34 31zM353 54l31-5-33 17z"/>
+ <use href="#title" y="7" style="filter:brightness(.51)"/>
+ <use href="#title"/>
+ </g></svg>
+ <div class="bar mode">
+  <button id="modeBack" aria-label="Previous mode">&#8249;</button>
+  <div><b id="modeName">QUICK CLASH</b><small id="modeDesc">5 MIN &nbsp; • &nbsp; 22 BOTS</small></div>
+  <button id="modeNext" aria-label="Next mode">&#8250;</button>
+ </div>
+ <button id="play" class="big"><span></span> PLAY</button>
+ </section>
+ <section id="wardrobe">
+ <div class="bar"><button id="prev" aria-label="Previous skin">&#8249;</button>
+ <div><small>SKIN &nbsp; <span id="skinCount">1 / 16</span></small><b id="skinName">SKYGUARD</b></div>
+ <button id="next" aria-label="Next skin">&#8250;</button></div>
+ </section>
+ <footer><span><kbd>WASD</kbd> Move</span><span><kbd>LMB</kbd> Throw</span><span><kbd>SPACE</kbd> Dash</span><span><kbd>Q</kbd> Share</span></footer>
+</div>
+<div id="tools">
+<button id="sound" aria-label="Toggle sound"><svg viewBox="0 0 24 24"><path d="M3 9H7L13 4V20L7 15H3Z" fill="currentColor" stroke="none"/><path id="waves" d="M16 9Q19 12 16 15M19 6Q25 12 19 18"/></svg></button>
+<button id="help" aria-label="How to play">?</button>
+<button id="pause" aria-label="Pause" hidden><i></i></button>
+</div>
+<div id="touch" hidden>
+ <div id="stick"><i></i></div>
+ <button id="dash">DASH</button><button id="gift">GIFT</button><button id="fire">AIM</button>
+</div>
+<div id="overlay" hidden><section id="dialog">
+<h1 id="heading"></h1><div id="message"></div>
+<button id="resume" class="big"></button><button id="home">MAIN MENU</button></section></div>
+<div id="error" hidden dir="rtl">המשחק לא הצליח להיטען. יש לחלץ את כל הקבצים יחד ולפתוח את index.html בכרום או ב־Edge עם האצת גרפיקה פעילה.</div>
+<script>window.addEventListener('error',()=>document.getElementById('error').hidden=false)</script>
+<script src="three.min.js"></script><script src="art.js"></script><script src="sim.js"></script><script src="play.js"></script>
+</body></html>
