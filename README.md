@@ -1,4 +1,4 @@
-# Chain Mayhem 2.1
+# Chain Mayhem 2.2.1
 
 Play Quick Game at [chain-game.greener-business.com](https://chain-game.greener-business.com).
 
@@ -17,9 +17,9 @@ Quick Game is a single shared arena with 23 slots, including up to 22 bots when 
 
 ## Multiplayer server
 
-The server simulates movement, weapons, bots, collisions, pickups and timers at a 60 Hz fixed step and sends state snapshots at a target rate of 20 Hz. Players receive immediate visual movement feedback through local prediction with server reconciliation. Remote knights interpolate between snapshots. During play, the server sends binary target changes and pickups with compact player state and events; world geometry is shared and stationary targets need no repeated transmission. The client adjusts its 3D rendering resolution when frame rates drop and displays measured WebSocket ping.
+The server simulates movement, weapons, bots, collisions, pickups and timers at a 60 Hz fixed step and sends state snapshots at a target rate of 20 Hz. Players receive immediate visual movement feedback through local prediction with server reconciliation. Remote knights interpolate between snapshots with limited extrapolation during brief network jitter. During play, the server compresses the shared binary state frame once for the room and sends it to clients that support decompression, including target changes, pickups, player state and events. A Web Worker receives and merges state changes even when rendering is busy, keeping one update in flight to the rendering thread. Movement, dash and the initial throw animation provide local visual feedback. The client automatically adjusts 3D rendering resolution and displays WebSocket round-trip time and FPS. Use the AUTO/LOW graphics button for a lighter visual mode.
 
-The server validates input structure, ranges, names, message frequency, connection limits and handshake origins. Reconnect tokens are randomly generated. Only public game assets, `/robots.txt` and `/healthz` are served over HTTP. The `noindex, nofollow, noarchive` directives are sent in the document and HTTP headers. Versioned game assets are cached by browsers.
+The server validates input structure, ranges, names, message frequency, connection limits and handshake origins. Reconnect tokens are randomly generated. Only public game assets, `/robots.txt` and `/healthz` are served over HTTP. The `noindex, nofollow, noarchive` directives are sent in the document and HTTP headers. Versioned game assets are cached by browsers. On the first visit to a new release, the HTTP response requests cache invalidation for this origin only, while retaining the saved nickname and graphics setting.
 
 Production runs the Node process behind a TLS reverse proxy, bound to loopback. Configure the service environment:
 

@@ -1,7 +1,7 @@
 "use strict";
 // JSON for joins and round resets; compact binary state frames during play.
 const protocol=(()=>{
- const VERSION=2,NAME_LIMIT=16;
+ const VERSION=4,NAME_LIMIT=16;
  const fields=['id','skin','human','name','x','z','dx','dz','vx','vz','aimX','aimZ','p','hp','dead','safe','stage','time','full','ax','az','bx','bz','rad','walk','hurt','dash','dashCD','giftCD','mag','streak','combo','lastKO','returnTotal','smashedPower','stun','kx','kz','rx','rz','ack'];
  const statFields=['kills','broken','peak','combo','deaths','hits','shots'];
  const round=n=>typeof n==='number'?Math.round(n*1000)/1000:n;

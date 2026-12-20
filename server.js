@@ -3,6 +3,7 @@ const http=require('node:http');
 const fs=require('node:fs');
 const path=require('node:path');
 const {randomBytes}=require('node:crypto');
+const {deflate}=require('node:zlib');
 const {performance}=require('node:perf_hooks');
 const {WebSocketServer,WebSocket}=require('ws');
 const createSimulation=require('./sim');
@@ -18,18 +19,26 @@ if(!Number.isFinite(ROOM_SECONDS)||ROOM_SECONDS<1||ROOM_SECONDS>1800||!Number.is
 const rooms=new Set(),sessions=new Map(),ips=new Map();
 const assets=new Map([
  ['/', ['index.html','text/html; charset=utf-8']],['/index.html',['index.html','text/html; charset=utf-8']],
- ...['world.js','three.min.js','art.js','sim.js','protocol.js','play.js'].map(f=>['/'+f,[f,'text/javascript; charset=utf-8']]),
+ ...['world.js','three.min.js','art.js','sim.js','protocol.js','network.js','play.js'].map(f=>['/'+f,[f,'text/javascript; charset=utf-8']]),
  ['/style.css',['style.css','text/css; charset=utf-8']],...['body.ttf','display.ttf'].map(f=>['/'+f,[f,'font/ttf']]),
  ...['barlow-condensed-license.txt','montserrat-license.txt','THREE-LICENSE.txt'].map(f=>['/'+f,[f,'text/plain; charset=utf-8']])
 ]);
 const staticFiles=new Map([...assets].map(([url,[file,type]])=>[url,{body:fs.readFileSync(path.join(__dirname,file)),type}]));
 const headers={'X-Robots-Tag':'noindex, nofollow, noarchive','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer',
- 'Content-Security-Policy':`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ${[...origins].map(o=>o.replace(/^http/,'ws')).join(' ')}; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`};
+ 'Content-Security-Policy':`default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ${[...origins].map(o=>o.replace(/^http/,'ws')).join(' ')}; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`};
 const server=http.createServer({maxHeaderSize:8192,requestTimeout:10000,headersTimeout:10000},(req,res)=>{
  res.setHeader('Cache-Control','no-store');
  for(const [k,v] of Object.entries(headers))res.setHeader(k,v);
  if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405,{'Allow':'GET, HEAD'}).end();return}
  const [url,query]=req.url.split('?');
+ // Invalidate only the game's cached resources once per browser and release.
+ if((url==='/'||url==='/index.html')&&req.method==='GET'){
+  const marker='chain_cache_version='+ASSET_VERSION;
+  if(!(req.headers.cookie||'').split(';').some(c=>c.trim()===marker)){
+   res.setHeader('Clear-Site-Data','"cache"');
+   res.setHeader('Set-Cookie',marker+'; Max-Age=31536000; Path=/; Secure; HttpOnly; SameSite=Strict');
+  }
+ }
  if(url==='/robots.txt'){res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8'}).end(req.method==='HEAD'?undefined:'User-agent: *\nDisallow:\n');return}
  if(url==='/healthz'){
   const payload=JSON.stringify({ok:true,version:protocol.VERSION,rooms:[...rooms].map(r=>({mode:r.mode,players:r.members.size,bots:r.sim.units.length-r.members.size,round:r.round,tickHz:r.tickHz,snapshotHz:r.snapshotHz,remaining:Math.max(0,Math.ceil((r.endsAt-performance.now())/1000))}))});
@@ -63,7 +72,7 @@ function send(ws,data){
 function newRoom(){
  const sim=createSimulation();sim.reset();
  const now=performance.now();
- const room={mode:'quick',sim,members:new Map(),round:1,map:protocol.map(sim),targetState:protocol.targetState(sim),events:[],ticks:0,due:false,endsAt:now+ROOM_SECONDS*1000,warned:false,
+ const room={mode:'quick',sim,members:new Map(),round:1,map:protocol.map(sim),targetState:protocol.targetState(sim),events:[],ticks:0,due:false,encoding:null,endsAt:now+ROOM_SECONDS*1000,warned:false,
   sampleAt:now,sampleTicks:0,sampleFrames:0,tickHz:0,snapshotHz:0};
  rooms.add(room);return room;
 }
@@ -80,7 +89,7 @@ function release(session){
 }
 function welcome(ws,session){
  const r=session.room;
- send(ws,{type:'joined',version:protocol.VERSION,token:session.token,id:session.id,mode:r.mode,round:r.round,map:r.map,state:protocol.pack(r.sim,r.targetState,Math.max(0,(r.endsAt-performance.now())/1000))});
+ send(ws,{type:'joined',version:protocol.VERSION,compression:session.compression,token:session.token,id:session.id,mode:r.mode,round:r.round,map:r.map,state:protocol.pack(r.sim,r.targetState,Math.max(0,(r.endsAt-performance.now())/1000))});
 }
 function join(ws,msg){
  if(msg.version!==protocol.VERSION){send(ws,{type:'error',message:'The game was updated. Reload this page.'});ws.close(1008,'Update required');return}
@@ -89,7 +98,7 @@ function join(ws,msg){
  let session=typeof msg.token==='string'?sessions.get(msg.token):null;
  if(session&&(session.ws||session.expiresAt>Date.now())){
   if(session.ws){session.ws.session=null;session.ws.terminate()}
-  session.ws=ws;session.expiresAt=0;session.lastInput=Date.now();session.seq=-1;ws.session=session;neutral(session);
+  session.compression=msg.compression==='deflate'?'deflate':null;session.ws=ws;session.expiresAt=0;session.lastInput=Date.now();session.seq=-1;ws.session=session;neutral(session);
   session.room.sim.units[session.id].ack=-1;session.room.sim.units[session.id].input.seq=-1;welcome(ws,session);return;
  }
  if([...sessions.values()].some(s=>s.name.toLowerCase()===name.toLowerCase())){
@@ -98,7 +107,7 @@ function join(ws,msg){
  const room=[...rooms][0]||newRoom();
  const id=room.sim.units.findIndex(a=>!a.human);
  if(id<0){send(ws,{type:'error',message:'The arena is full. Try again shortly.'});ws.close(1013,'Arena full');return}
- session={token:randomBytes(24).toString('base64url'),id,name,skin:msg.skin,room,ws,expiresAt:0,lastInput:Date.now(),seq:-1};
+ session={token:randomBytes(24).toString('base64url'),id,name,compression:msg.compression==='deflate'?'deflate':null,skin:msg.skin,room,ws,expiresAt:0,lastInput:Date.now(),seq:-1};
  room.sim.assign(id,msg.skin,true,name);room.members.set(id,session);sessions.set(session.token,session);ws.session=session;welcome(ws,session);
 }
 function readInput(session,msg){
@@ -134,7 +143,7 @@ wss.on('connection',ws=>{
 function resetRoom(r,now){
  const ranks=[...r.sim.units].sort((a,b)=>b.p-a.p);
  const results=new Map([...r.members].map(([id])=>[id,{rank:ranks.findIndex(a=>a.id===id)+1,power:Math.floor(r.sim.units[id].p)}]));
- r.sim.reset();r.round++;r.map=protocol.map(r.sim);r.targetState=protocol.targetState(r.sim);r.events=[];r.due=false;r.endsAt=now+ROOM_SECONDS*1000;r.warned=false;
+ r.sim.reset();r.round++;r.map=protocol.map(r.sim);r.targetState=protocol.targetState(r.sim);r.events=[];r.due=false;r.encoding=null;r.endsAt=now+ROOM_SECONDS*1000;r.warned=false;
  for(const session of r.members.values())r.sim.assign(session.id,session.skin,true,session.name);
  const state=protocol.pack(r.sim,r.targetState,ROOM_SECONDS);
  for(const session of r.members.values())send(session.ws,{type:'reset',round:r.round,map:r.map,state,result:results.get(session.id)});
@@ -153,11 +162,24 @@ function step(now){
 }
 function broadcast(now){
  for(const r of rooms){
-  if(r.due){
+  if(r.due&&!r.encoding){
    const targets=protocol.targetState(r.sim);
    const packet=protocol.encodeFrame(r.sim,r.round,Math.max(0,(r.endsAt-now)/1000),r.events,r.targetState,targets);
-   r.targetState=targets;r.events=[];r.due=false;r.sampleFrames++;
-   for(const s of r.members.values())send(s.ws,packet);
+   r.targetState=targets;r.events=[];r.due=false;
+   // Capture each socket and its negotiated format. A later join receives this target baseline in its welcome.
+   const recipients=[...r.members.values()].filter(s=>s.ws?.readyState===WebSocket.OPEN).map(s=>({ws:s.ws,compression:s.compression}));
+   const flight={round:r.round};r.encoding=flight;
+   function deliver(err,compressed){
+    if(r.encoding!==flight||r.round!==flight.round||!rooms.has(r))return;
+    r.encoding=null;r.sampleFrames++;
+    for(const recipient of recipients){
+     if(err&&recipient.compression==='deflate'){recipient.ws.terminate();continue}
+     send(recipient.ws,recipient.compression==='deflate'?compressed:packet);
+    }
+   }
+   // Compress the shared frame off the simulation thread and coalesce overdue updates.
+   if(recipients.some(s=>s.compression==='deflate'))deflate(packet,{level:1,memLevel:4},deliver);
+   else deliver(null,null);
   }
   if(now-r.sampleAt>=1000){
    const seconds=(now-r.sampleAt)/1000;r.tickHz=Math.round(r.sampleTicks/seconds);r.snapshotHz=Math.round(r.sampleFrames/seconds);
