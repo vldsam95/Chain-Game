@@ -1,4 +1,8 @@
 "use strict";
+const localSim=createSimulation();
+const {radius,weight,health,impact,reach,size,factor,tier,titles,recallTime,onField,shotPath,CORE,MAX_RADIUS}=localSim;
+let units=[],targets=[],drops=[],hearts=[],events=[],hero,stats,remaining=Infinity,elapsed=0,mode='chill',roundOver=false;
+const drySpell=a=>localSim.drySpell(a,mode,elapsed);
 const $=s=>document.getElementById(s),hud=$('hud'),ctx=hud.getContext('2d');
 let W,H,dpr,small,aspect,state='menu',skin=0,selected=0,clock=0,pausedFrom,muted=false,ac;
 let px,zz,centerX,centerZ,scaleUI;
@@ -53,12 +57,14 @@ function shower(e,n,color,s=1){
  }
 }
 function effects(){
- for(let e of events){
+ for(let event of events){
+  if(event.private&&event.mine!==hero.id)continue;
+  const e={...event,mine:event.mine===hero.id,victim:event.victim===hero.id};
   if(e.type==='notice'){toast=e.text;toastTime=1.74;continue}
   if(dist(e,hero)>24)continue;
   let close=e.mine||e.victim;
   switch(e.type){
-   case 'text':popups.push({...e,t:0});break;
+   case 'text':popups.push({...e,color:e.victim?'#ff8079':e.color,t:0});break;
    case 'smash':
     shower(e,16,[0xe77727,0xb76026,0xff4613,0xffac18,0xf0adff][e.kind],e.kind===2?1.49:1);
     if(e.kind===2)hoops.push({...e,t:0,c:'#ffbd29',r:3.42});
@@ -127,19 +133,22 @@ function particles(dt){
  jewels.count=i;jewels.instanceMatrix.needsUpdate=true;if(jewels.instanceColor)jewels.instanceColor.needsUpdate=true;
 }
 let stageObjects=group(field),knights=[],actors=[];
+function disposeKnight(k){
+ k.o.traverse(o=>{if(o.isMesh)o.geometry.dispose()});k.chain.dispose();k.ring.material.dispose();k.fade.dispose();stageObjects.remove(k.p);
+}
+function addKnight(a){
+ let k=buildKnight(a.skin),p=group(stageObjects);p.add(k.o);k.p=p;k.sh=shadow(p,0,0,1.18);
+ k.skin=a.skin;k.human=a.human;
+ k.ball=stamp(p,flails[a.skin],0,0,0);k.ballShade=shadow(p,0,0,1);
+ k.fade=painted.clone();k.fade.transparent=true;k.fade.depthWrite=false;
+ k.area=tor(p,a===hero?friendlyRing:contactRing,0,.066,0,1,.016,56);
+ k.chain=makeChain(p);k.ring=tor(p,plain(a===hero?0xefffff:0xf84648,.94),0,.055,0,.956,.059,40);
+ knights[a.id]=k;
+}
 function assemble(){
- for(let k of knights){
-  k.o.traverse(o=>{if(o.isMesh)o.geometry.dispose()});k.chain.dispose();k.ring.material.dispose();k.fade.dispose()
- }
+ for(let k of knights)if(k)disposeKnight(k);
  stageObjects.clear();knights=[];actors=[];popups=[];specks=[];hoops=[];shake=flash=toastTime=stop=0;
- for(let a of units){
-  let k=buildKnight(a.skin),p=group(stageObjects);p.add(k.o);k.p=p;k.sh=shadow(p,0,0,1.18);
-  k.ball=stamp(p,flails[a.skin],0,0,0);k.ballShade=shadow(p,0,0,1);
-  k.fade=painted.clone();k.fade.transparent=true;k.fade.depthWrite=false;
-  k.area=tor(p,a===hero?friendlyRing:contactRing,0,.066,0,1,.016,56);
-  k.chain=makeChain(p);k.ring=tor(p,plain(a===hero?0xefffff:0xf84648,.94),0,.055,0,.956,.059,40);
-  knights.push(k)
- }
+ for(let a of units)addKnight(a);
  for(let t of targets){
   let p=group(stageObjects,t.x,0,t.z);
   let model=stamp(p,objects[t.kind],0,0,0,1,t.ang);shadow(p,0,0,1.11);actors.push({p,model})
@@ -226,7 +235,11 @@ function arenaScene(dt){
    let behind=units.some(a=>a.dead<=0&&abs(a.x-s.x)<s.r*1.09&&s.z-a.z>0&&s.z-a.z<s.r*1.92);
    s.copy.scale.y=mix(s.copy.scale.y,s.copy.scale.x*(behind?.18:1),min(1,dt*17))
   }
-  for(let a of units)displayKnight(a,knights[a.id],dt);
+  for(let a of units){
+  let k=knights[a.id];
+  if(!k||k.skin!==a.skin||k.human!==a.human){if(k)disposeKnight(k);addKnight(a);k=knights[a.id]}
+  displayKnight(a,k,dt);
+ }
  for(let p of pillars)p.orb.material.opacity=.67+sin(elapsed*4)*.22;
  particles(dt);renderer.render(scene,cam);
  drawHUD(dt)
@@ -296,13 +309,18 @@ function board(){
  if(small){text(when,28,133,26,'white','left',4)}else{
   card(w/2-59,16,118,45);text(when,w/2,38,28,remaining<30?red:'#fff')
  }
+ if(mode!=='chill'){
+  const count=units.filter(a=>a.human).length;
+  text(count+' PLAYERS  •  '+(units.length-count)+' BOTS',w/2,small?117:77,17,cyan,'center',3);
+  if(remaining<=300)text('ARENA RESETS IN '+when,w/2,small?151:128,small?15:19,gold,'center',3);
+ }
  if(!tiny&&units.length>1){
   let x=w-199,y=89;
   card(x,y,178,278);text('TOP 10',x+14,y+21,21,gold,'left');text('POWER',x+163,y+21,16,'#a9c8e3','right');
   ranked.slice(0,10).forEach((a,j)=>{
    let py=y+48+j*23;if(a===hero)rectangle(x+6,py-11,166,22,5,'#2072b4');
    text(j+1,x+16,py,16,j<3?gold:'#9eb6d3');
-   text(a.name,x+33,py,18,a===hero?cyan:'#fff','left');text(Math.floor(a.p),x+162,py,18,'#fff','right')
+   text(a===hero?'YOU':a.name,x+33,py,18,a===hero?cyan:'#fff','left');text(Math.floor(a.p),x+162,py,18,'#fff','right')
   })
  }else if(units.length>1)text('1. '+ranked[0].name+'  '+Math.floor(ranked[0].p),w-20,92,20,gold,'right',4);
  if(!tiny){
@@ -377,7 +395,7 @@ function drawHUD(dt){
 // Input, round lifecycle and fixed-step loop
 let touchMode=matchMedia('(pointer:coarse)').matches,keys={},pointer={x:W*.72,y:H*.44},pressed=false,buffer=0,stick={x:0,z:0},aiming=false;
 const input={x:1,z:0,dx:0,dz:0,dash:false,gift:false,attack:false};
-function clearInput(){keys={};pressed=false;buffer=0;input.dash=input.gift=input.attack=false;stick={x:0,z:0};aiming=false;$('stick').firstElementChild.style.transform=''}
+function clearInput(){keys={};pressed=false;buffer=0;input.dx=input.dz=0;input.dash=input.gift=input.attack=false;stick={x:0,z:0};aiming=false;$('stick').firstElementChild.style.transform=''}
 function aim(x,z){let r=hypot(x,z);if(r>.01){input.x=x/r;input.z=z/r}}
 function readInput(dt){
  let down=(a,b)=>Number(!!(keys[a]||keys[b]));
@@ -397,13 +415,90 @@ function toggleScreen(){
 }
 function selectMode(inc){
  selected=(selected+3+inc)%3;
- $('modeName').textContent=['QUICK CLASH','LONG RUN','ZEN GARDEN'][selected];$('modeDesc').textContent=['5 MIN   •   22 BOTS','60 MIN   •   30 BOTS','NO TIMER   •   SOLO'][selected];chime()
+ $('modeName').textContent=['QUICK CLASH','LONG RUN','ZEN GARDEN'][selected];$('modeDesc').textContent=['30 MIN   •   UP TO 22 BOTS','30 MIN   •   UP TO 30 BOTS','NO TIMER   •   SOLO'][selected];chime()
 }
 function selectSkin(inc){
  skin=(skin+inc+skins.length)%skins.length;dress(skin);$('skinCount').textContent=(skin+1)+' / '+skins.length;$('skinName').textContent=skins[skin][0].toUpperCase();chime(354+skin*25)
 }
+// Online rooms own the simulation. The client transmits controls and interpolates snapshots.
+let socket=null,online=false,token=null,playerId=0,round=0,metadata=null,latest=null,previous=null,snapshotAt=0;
+let reconnectTimer=0,reconnectSince=0,sequence=0,lastPacket=0;
+function networkStatus(value){$('network').textContent=value;$('network').hidden=!value}
+function leaveOnline(){
+ online=false;clearTimeout(reconnectTimer);reconnectSince=0;token=null;latest=previous=null;networkStatus('');
+ const ws=socket;socket=null;
+ if(ws){if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:'leave'}));ws.close()}
+}
+function goHome(){leaveOnline();state='menu';toggleScreen();ctx.clearRect(0,0,W,H)}
+function localState(){
+ ({units,targets,drops,hearts,remaining,elapsed,roundOver}=localSim);hero=units[0];stats=hero.stats;events=localSim.drainEvents();
+}
+function receiveState(data,initial=false){
+ const next=protocol.unpack(data,metadata);
+ previous=initial?next:latest;latest=next;snapshotAt=performance.now();
+ if(initial){renderState(true);assemble()}
+}
+function renderState(initial=false){
+ if(!latest)return;
+ const f=initial?1:clamp((performance.now()-snapshotAt)/50);
+ const blend=(a,b)=>{
+  if(!a||!b||a.dead>0||b.dead>0||dist(a,b)>3)return b;
+  return {...b,x:mix(a.x,b.x,f),z:mix(a.z,b.z,f)};
+ };
+ units=latest.units.map((a,i)=>{
+  const old=previous?.units[i];
+  if(!old||old.human!==a.human||old.skin!==a.skin)return {...a};
+  const b={...blend(old,a)};
+  if(old.stage===a.stage&&['out','hold','back'].includes(a.stage)&&hypot(old.bx-a.bx,old.bz-a.bz)<8){b.bx=mix(old.bx,a.bx,f);b.bz=mix(old.bz,a.bz,f)}
+  return b;
+ });
+ targets=latest.targets.map((a,i)=>blend(previous?.targets[i],a));
+ ({drops,hearts,remaining,elapsed}=latest);hero=units[playerId];stats=hero.stats;
+ if(state==='game'&&hero.stage==='ready'){hero.aimX=input.x;hero.aimZ=input.z}
+}
+function connect(){
+ if(!online)return;
+ const ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws');socket=ws;sequence=0;lastPacket=performance.now();
+ ws.onopen=()=>{if(socket===ws)ws.send(JSON.stringify({type:'join',version:protocol.VERSION,mode,skin,token}))};
+ ws.onmessage=e=>{
+  if(socket!==ws)return;lastPacket=performance.now();
+  let msg;try{msg=JSON.parse(e.data)}catch{ws.close();return}
+  if(msg.type==='error'){leaveOnline();state='connectError';modal('ARENA UNAVAILABLE',msg.message,'TRY AGAIN',true);return}
+  if(msg.type==='joined'){
+   if(msg.version!==protocol.VERSION){leaveOnline();state='connectError';modal('UPDATE REQUIRED','Reload the page to use the current game version.','RELOAD',true);return}
+   const first=state==='connecting';token=msg.token;playerId=msg.id;round=msg.round;metadata=msg.map;reconnectSince=0;
+   state=first?'game':state;receiveState(msg.state,true);networkStatus('');if(first)toggleScreen();
+  }else if(msg.type==='reset'){
+   round=msg.round;metadata=msg.map;receiveState(msg.state,true);events=[];toast='NEW ROUND  •  LAST RANK #'+msg.result.rank;toastTime=5;
+  }else if(msg.type==='state'&&msg.round===round&&metadata){
+   receiveState(msg.state);if(state==='game'){events.push(...msg.events);if(events.length>2000)events.splice(0,events.length-2000)}
+  }
+ };
+ ws.onclose=()=>{
+  if(socket!==ws||!online)return;socket=null;clearInput();
+  if(!reconnectSince)reconnectSince=Date.now();
+  if(Date.now()-reconnectSince>16000){leaveOnline();state='connectError';modal('CONNECTION LOST','Could not reconnect to the arena.','TRY AGAIN',true);return}
+  networkStatus('RECONNECTING…');reconnectTimer=setTimeout(connect,900+Math.random()*350);
+ };
+ ws.onerror=()=>ws.close();
+}
+function sendInput(){
+ if(!online||socket?.readyState!==WebSocket.OPEN||!token)return;
+ if(socket.bufferedAmount>4096)return;
+ if(state!=='game')clearInput();
+ socket.send(JSON.stringify([++sequence,input.dx,input.dz,input.x,input.z,input.attack,input.dash,input.gift]));
+ input.dash=input.gift=false;
+}
+setInterval(()=>{
+ if(online&&socket&&performance.now()-lastPacket>8000){socket.close();return}
+ sendInput();
+},1000/30);
 function start(){
- unlock();chime(392);reset(['blitz','wild','chill'][selected],skin);assemble();pointer={x:W*.702,y:H*.45};state='game';toggleScreen();arenaScene(0)
+ leaveOnline();unlock();chime(392);mode=['blitz','wild','chill'][selected];pointer={x:W*.702,y:H*.45};events=[];acc=0;
+ if(mode==='chill'){
+  localSim.reset(mode,skin,true);localState();assemble();state='game';toggleScreen();arenaScene(0);return;
+ }
+ online=true;token=null;metadata=null;state='connecting';modal('CONNECTING','Finding your online arena…','CANCEL',true);connect();
 }
 function modal(heading,msg,resume,home){
  $('heading').textContent=heading;$('message').innerHTML=msg;$('resume').textContent=resume;$('home').hidden=!home;toggleScreen()
@@ -411,7 +506,7 @@ function modal(heading,msg,resume,home){
 function pause(){
  if(state!=='game')return;pausedFrom=state;state='pause';
  const powerInfo='<div class="weaponStats"><span>SIZE <b>'+Math.floor(radius(hero)*100/MAX_RADIUS)+'%</b></span><span>DMG <b>'+Math.floor(impact(hero))+'</b></span><span>RANGE <b>'+reach(hero).toFixed(1)+'</b></span></div>';
- modal('PAUSED','<b>'+Math.floor(hero.p)+' POWER &nbsp; • &nbsp; '+stats.kills+' KOs</b>'+powerInfo+(hero.p>360&&drySpell(hero)>0?'<p dir="rtl"><strong>הכוח דועך מהר יותר.</strong> חיסול יריב יחזיר את הדעיכה לקצב הרגיל למשך 40 שניות.</p>':'')+'<p dir="rtl">אפשר להמשיך מאותה נקודה. חזרה לתפריט תסיים את הסיבוב.</p>','RESUME',true)
+ modal(online?'MENU • ARENA LIVE':'PAUSED','<b>'+Math.floor(hero.p)+' POWER &nbsp; • &nbsp; '+stats.kills+' KOs</b>'+powerInfo+(hero.p>360&&drySpell(hero)>0?'<p dir="rtl"><strong>הכוח דועך מהר יותר.</strong> חיסול יריב יחזיר את הדעיכה לקצב הרגיל למשך 40 שניות.</p>':'')+(online?'<p>The arena continues while this menu is open.</p>':'<p dir="rtl">אפשר להמשיך מאותה נקודה. חזרה לתפריט תסיים את הסיבוב.</p>'),'RESUME',true)
 }
 function help(){
  pausedFrom=state;state='help';
@@ -421,12 +516,12 @@ function endRound(){
  state='end';let pos=1+units.filter(a=>a.p>hero.p).length;
  modal(pos===1?'VICTORY!':'ROUND OVER','<b>RANK #'+pos+' &nbsp; • &nbsp; '+Math.floor(hero.p)+' POWER</b><br>Peak power &nbsp; '+Math.floor(stats.peak)+'<br>Knockouts &nbsp; '+stats.kills+'<br>Smashed &nbsp; '+stats.broken+'<br>Best combo &nbsp; ×'+stats.combo,'PLAY AGAIN',true);chime()
 }
-function resume(){if(state==='end')return start();state=pausedFrom;toggleScreen()}
+function resume(){if(state==='connecting')return goHome();if(state==='connectError'){if($('resume').textContent==='RELOAD')return location.reload();return start()}if(state==='end')return start();state=pausedFrom;toggleScreen()}
 document.addEventListener('click',e=>{if(e.target.closest('button'))e.target.closest('button').blur()});
 $('play').onclick=start;$('modeBack').onclick=()=>selectMode(-1);$('modeNext').onclick=()=>selectMode(1);
 $('prev').onclick=()=>selectSkin(-1);$('next').onclick=()=>selectSkin(1);
 $('pause').onclick=pause;$('help').onclick=help;$('resume').onclick=resume;
-$('home').onclick=()=>{state='menu';toggleScreen();ctx.clearRect(0,0,W,H)};
+$('home').onclick=goHome;
 $('sound').onclick=()=>{muted=!muted;$('waves').setAttribute('d',muted?'M17 9L23 15M23 9L17 15':'M16 9Q19 12 16 15M19 6Q25 12 19 18');unlock();chime()};
 onkeydown=e=>{
  if(e.code==='Escape'&&!e.repeat){if(state==='game')pause();else if(state==='pause'||state==='help')resume();return}
@@ -465,12 +560,16 @@ function frame(now){
  let dt=clamp((now-prev)/1000,0,.107);prev=now;clock+=dt;
  if(state==='menu')menuScene();
  if(state==='game'){
-  if(stop>0)stop-=dt;
-  else{acc+=dt;readInput(dt);
-   while(acc>=1/60){tick(1/60,input);acc-=1/60}
-   effects()
+  if(online){
+   renderState();readInput(dt);effects();arenaScene(dt);
+  }else{
+   if(stop>0)stop-=dt;
+   else{acc+=dt;readInput(dt);Object.assign(hero.input,input);
+    while(acc>=1/60){localSim.tick(1/60);acc-=1/60;input.dash=input.gift=false}
+    localState();effects();
+   }
+   arenaScene(dt);if(roundOver)endRound();
   }
-  arenaScene(dt);if(roundOver)endRound()
  }
  requestAnimationFrame(frame)
 }

@@ -1,8 +1,6 @@
 "use strict";
-const T=THREE, PI=Math.PI,TAU=2*PI,{cos,sin,hypot,abs,sqrt,min,max,atan2,exp}=Math;
-const clamp=(x,a=0,b=1)=>max(a,min(b,x)), mix=(a,b,t)=>a+(b-a)*t,dist=(a,b)=>hypot(a.x-b.x,a.z-b.z);
-let seed=8123;
-function rand(a=0,b=1){seed=seed*16807%2147483647;return a+(b-a)*seed/2147483647}
+const T=THREE,{PI,TAU,R,cos,sin,hypot,abs,sqrt,min,max,atan2,exp,clamp,mix,dist}=world;
+const rand=world.random();
 const pick=a=>a[Math.floor(rand(0,a.length))];
 const canvas=document.querySelector('#world'), renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:"high-performance"});
 const scene=new T.Scene(),cam=new T.OrthographicCamera(),lens=new T.PerspectiveCamera(34,1,.08,170);
@@ -390,20 +388,18 @@ function magnet(){
 }
 const objects=[crate(),crate(true),crate(true,true),slime(),crystal()],pole=magnet();
 const field=group(scene),arena=group(field),backdrop=group(scene),lobby=group(scene);
-const R=58,pillars=[];
-for(let i=0;i<6;i++){let a=i*PI/3+.45;pillars.push({x:cos(a)*17,z:sin(a)*17})}
+const arenaLayout=world.layout(rand),pillars=arenaLayout.pillars;
 let environment=[],scenery=[];
 function decorate(p,model,x,z,s,a,r){
  let copy=stamp(p,model,x,0,z,s,a);if(p===arena)scenery.push({copy,x,z,r:r*s,house:huts.includes(model)});environment.push([x,z,r*s])
 }
-for(let i=0;i<75;i++){
- let a=i*2.4,d=rand(39,53);
- decorate(backdrop,pick(trees),cos(a)*d,sin(a)*d,rand(.7,2.2),i,2.3)
+function decorateLayout(p,items){
+ for(const a of items){
+  const model=a.model==='tower'?tower:a.model==='house'?huts[a.index]:trees[a.index];
+  decorate(p,model,a.x,a.z,a.scale,a.angle,a.r);
+ }
 }
-for(let i=0;i<17;i++){
- let a=i*TAU/17;
- decorate(backdrop,i%4?pick(huts):tower,cos(a)*43,sin(a)*43,rand(1.09,1.63),-a-PI/2,4)
-}
+decorateLayout(backdrop,arenaLayout.backdrop);
 let decor=group(arena);
 for(let i=0;i<44;i++){
  let a=i*TAU/44,x=cos(a)*34.1,z=sin(a)*34.1;
@@ -413,16 +409,7 @@ for(let i=0;i<44;i++){
 }
 // Two staggered belts with open approaches between the six magnets.
 // The centre is clear. Keep a small patch open for the first throw in the south.
-for(let i=0;i<18;i++){
- const a=i*TAU/18+.163,d=i%3===0?25.45:rand(27.5,30.6);
- const house=i%3===0;
- decorate(arena,house?pick(huts):pick(trees),cos(a)*d,sin(a)*d,house?.78:.77,-a-PI/2,house?3.2:1.97)
-}
-for(let i=0;i<12;i++){
- const a=i*TAU/12+.24,d=rand(20.6,22.35);
- if(abs(a-PI/2)<.33)continue;
- decorate(arena,trees[i%3],cos(a)*d,sin(a)*d,.69,i,1.87)
-}
+decorateLayout(arena,arenaLayout.scenery);
 for(let i=0;i<310;i++){
  let x=rand(-34,34),z=rand(-34,34);if(hypot(x,z)>34)continue;
  for(let j of [-1,0,1])rod(decor,pick([0x599d32,0x87c031,0x419634]),[x+j*.13,0,z],[x+j*.23,rand(.133,.39),z],.092,0,4);

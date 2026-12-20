@@ -1,7 +1,11 @@
 "use strict";
+// Each arena has independent state. Browser and Node use the same physics.
+function createSimulation(shared=typeof module==='undefined'?world:require('./world.js')){
+const {PI,TAU,R,SKIN_COUNT,cos,sin,hypot,abs,sqrt,min,max,atan2,exp,clamp,mix,dist,pillars,walls}=shared;
+const rand=(a=0,b=1)=>a+(b-a)*Math.random();
 // All times in seconds. Positions are in the horizontal XZ plane.
-const rules={blitz:[300,22],wild:[3600,30],chill:[Infinity,0]};
-const names=['Pip','Ember','Nyx','Bolt','Taro','Miso','Oak','Juno','Finn','Zola','Milo','Ash','Kite','Lux','Fizz','Ivy','Ace','Nova','Sol','Echo','Rune','Bram','Luna','Boo','Gale','Mint','Jojo','Koi','Ray','Gus'];
+const rules={blitz:[1800,22],wild:[1800,30],chill:[Infinity,0]};
+const names=['Pip','Ember','Nyx','Bolt','Taro','Miso','Oak','Juno','Finn','Zola','Milo','Ash','Kite','Lux','Fizz','Ivy','Ace','Nova','Sol','Echo','Rune','Bram','Luna','Boo','Gale','Mint','Jojo','Koi','Ray','Gus','Flint'];
 const ranks=[10,45,110,210,360,600,1000,1600,2500],titles=['Squire','Knight','Champion','Warlord','Titan','Colossus','Legend','Mythic','Eternal'];
 const tier=p=>ranks.filter(n=>p>=n).length-1;
 // The power curve is independent of appearance and travel distance.
@@ -34,10 +38,10 @@ const exposure=a=>.32+min(4.6,1.14*factor(a)**1.65/(1+.19*factor(a)));
 const recallTime=a=>.256+.235*min(3,factor(a))+.048*weight(a);
 const onField=(a)=>a.dead<=0;
 let hearts=[],nextHeart=0;
-let units=[],targets=[],drops=[],hero,remaining,elapsed,mode,stats,events=[],roundOver;
+let units=[],targets=[],drops=[],remaining,elapsed,mode,events=[],roundOver;
 function emit(type,o,data={}){events.push({type,x:o.x,z:o.z,...data})}
 function label(o,text,color='#fff',big=false){emit('text',o,{text,color,big})}
-function notice(text){emit('notice',hero,{text})}
+function notice(a,text){emit('notice',a,{text,mine:a.id,private:true})}
 function spot(o,inner=0,outer=R-1){
  for(let n=0;n<60;n++){
   let a=rand(0,TAU),r=sqrt(rand(inner*inner,outer*outer));o.x=cos(a)*r;o.z=sin(a)*r;
@@ -72,13 +76,28 @@ function spawn(o){
  Object.assign(o,{x,z,dx:0,dz:1,vx:0,vz:0,kx:0,kz:0,stage:'ready',time:0,dead:0,stun:0,dash:0,dashCD:0,giftCD:0,hurt:0,safe:2,quiet:0,think:0,goal:null,aimX:0,aimZ:1,walk:0,mag:0,wait:rand(.2,.9),swing:0,streak:0,combo:0,peace:5});
  o.hp=health(o)
 }
-function reset(m,skin){
+function newUnit(id,skin,human){
+ const o={id,lastKO:elapsed,joined:elapsed,name:human?'Knight '+(id+1):names[id%names.length],skin,p:10,skill:rand(.32,.93),bold:rand(.35,1),human,
+  stats:{kills:0,broken:0,peak:10,combo:0,deaths:0,hits:0,shots:0},input:{dx:0,dz:0,x:0,z:1,attack:false,dash:false,gift:false}};
+ spawn(o);if(human){o.safe=4;o.wait=0}
+ return o;
+}
+function assign(id,skin,human){
+ const previous=units[id];
+ const o=newUnit(id,skin,human);
+ units[id]=o;
+ if(previous){
+  for(const a of units)if(a.goal===previous){a.goal=null;a.think=0}
+  for(const d of drops)if(d.owner===previous)d.owner=null;
+ }
+ return o;
+}
+function reset(m,skin=0,local=false){
  mode=m;remaining=rules[m][0];elapsed=0;roundOver=false;events=[];units=[];targets=[];drops=[];hearts=[];
- stats={kills:0,broken:0,peak:10,combo:0,deaths:0,hits:0,shots:0};
  for(let i=0;i<=rules[m][1];i++){
-  let o={id:i,lastKO:0,name:i?names[i-1]:'YOU',skin:i?(skin+1+(i-1)%(skins.length-1))%skins.length:skin,p:10,skill:rand(.32,.93),bold:rand(.35,1)};
-  spawn(o);if(!i){hero=o;hero.x=0;hero.z=HOME;hero.safe=4;hero.wait=0}
-  units.push(o)
+  let o=newUnit(i,i?(skin+i)%SKIN_COUNT:skin,local&&i===0);
+  if(local&&i===0){o.x=0;o.z=HOME}
+  units.push(o);
  }
  function target(k,x,z,core=false){
   let o={kind:k,x,z,core,dead:0,ang:rand(-.45,.45),phase:rand(0,7),dir:rand(0,TAU),change:0};
@@ -117,15 +136,15 @@ function updateHearts(dt){
   const cap=health(who),gain=min(cap*.25,cap-who.hp);
   who.hp+=gain;h.dead=1;hearts.splice(i,1);
   label(who,'+'+Math.ceil(gain)+' HP','#73ffb5',true);
-  emit('heal',who,{mine:who===hero})
+  emit('heal',who,{mine:who.id})
  }
 
 }
 function earn(a,amount){
  let old=tier(a.p),maxHp=health(a);a.p+=amount;a.hp=min(a.hp,maxHp)+(health(a)-maxHp);
- if(a===hero){
-  stats.peak=max(stats.peak,a.p);
-  if(old<tier(a.p)){emit('level',a);notice(titles[tier(a.p)].toUpperCase()+'  •  POWER UP!')}
+ if(a.human){
+  a.stats.peak=max(a.stats.peak,a.p);
+  if(old<tier(a.p)){emit('level',a,{mine:a.id,private:true});notice(a,titles[tier(a.p)].toUpperCase()+'  •  POWER UP!')}
  }
 }
 function loot(o,v,n,owner=null,spread=1.7,ko=false){
@@ -134,7 +153,7 @@ function loot(o,v,n,owner=null,spread=1.7,ko=false){
 }
 function share(a){
  if(a.giftCD>0||a.stun>0)return;
- if(a.p<15){notice('NEED 15 POWER TO SHARE');return}
+ if(a.p<15){notice(a,'NEED 15 POWER TO SHARE');return}
  let v=min(a.p-10,max(5,Math.round(a.p*.08)));a.p-=v;a.giftCD=.34;
  drops.push({x:a.x,z:a.z,v,vx:a.aimX*17,vz:a.aimZ*17,t:0,owner:a,gift:true});
  label(a,'−'+v,'#76e8ff');emit('gift',a)
@@ -145,8 +164,8 @@ function hurt(b,a,amount,dx,dz,mult=1){
  if(counter)amount*=1.46;
  b.hp-=amount;b.kx=dx*min(22,amount*.31);b.kz=dz*min(22,amount*.31);b.quiet=0;b.hurt=.19;
  if(b.stage==='wind'){b.stage='ready';b.wait=.27}
- b.stun=.176;emit('hit',b,{mine:a===hero,victim:b===hero});
- label(b,(counter?'BREAK!  ':'')+'−'+(b.hp>0?Math.floor(amount):Math.round(amount)),b===hero?'#ff8079':'#fff3b1',counter);
+ b.stun=.176;emit('hit',b,{mine:a.id,victim:b.id});
+ emit('text',b,{text:(counter?'BREAK!  ':'')+'−'+(b.hp>0?Math.floor(amount):Math.round(amount)),color:'#fff3b1',big:counter,victim:b.id});
  let loss=min(max(0,b.p-10),max(1,b.p*(b.hp<=0?.39:.045*mult)));
  b.p-=loss;
  if(a!==b&&onField(a)){
@@ -155,27 +174,27 @@ function hurt(b,a,amount,dx,dz,mult=1){
   let ratio=(b.p+loss)/a.p,bonus=clamp(ratio**.7,.08,2.7);
   let take=loss*clamp(.35*bonus,.09,.77);
   earn(a,take+(b.hp<=0?15:3*mult)*bonus);
-  if(a===hero)stats.hits++;
+  if(a.human)a.stats.hits++;
   loss-=take
  }
  if(b.hp<=0)loot(b,max(3,loss),loss>=42?8:loss>=12?6:4,null,2.55,true);
  else if(loss>.6)loot(b,loss,2);
  if(b.hp>0)return;
  b.dead=2.65;b.stage='ready';b.hp=0;emit('ko',b);b.p=max(10,b.p*.89);
- if(a===hero&&a!==b){stats.kills++;notice('K.O.  •  '+b.name.toUpperCase())}
- if(b===hero){stats.deaths++;notice(a===hero?'CAUGHT IN THE BLAST':'K.O.  •  '+a.name.toUpperCase())}
+ if(a.human&&a!==b){a.stats.kills++;notice(a,'K.O.  •  '+b.name.toUpperCase())}
+ if(b.human){b.stats.deaths++;notice(b,a===b?'CAUGHT IN THE BLAST':'K.O.  •  '+a.name.toUpperCase())}
 }
 function smash(o,a,depth=0){
  if(o.dead>0)return;
- o.dead=o.core?rand(4.8,9.6):rand(6,12);emit('smash',o,{kind:o.kind,mine:a===hero});
- if(a===hero)stats.broken++;
+ o.dead=o.core?rand(4.8,9.6):rand(6,12);emit('smash',o,{kind:o.kind,mine:a.id});
+ if(a.human)a.stats.broken++;
  a.combo=a.streak>0?a.combo+1:1;a.streak=1.34;
- if(a===hero)stats.combo=max(stats.combo,a.combo);
+ if(a.human)a.stats.combo=max(a.stats.combo,a.combo);
  const scale=mode==='chill'?(a.p/300)**1.35:(a.p/165)**1.65;
  let gain=[5,6,6,9,13][o.kind]/(1+scale);
  if(onField(a))earn(a,gain*.74);
  loot(o,gain*.26,o.kind===4?4:2);
- if(a===hero){
+ if(a.human){
   a.smashedPower=(a.combo===1?0:a.smashedPower||0)+gain*.74;
   if(a.combo<=3&&radius(a)<2.45)label(o,'+'+(gain>=1?Math.round(gain):gain.toFixed(1)),'#fff4ab');
  }
@@ -189,7 +208,7 @@ function setStage(a,name,t){a.stage=name;a.time=a.full=t;if(name==='hold')a.retu
 function throwBall(a){
  if(a.stage!=='ready'||a.stun>0||a.wait>0||a.dash>0)return;
  a.ax=a.aimX;a.az=a.aimZ;a.safe=0;
- setStage(a,'wind',a===hero?.089:.61-.18*a.skill);
+ setStage(a,'wind',a.human?.089:.61-.18*a.skill);
 }
 function dash(a,dx,dz){
  if(a.dashCD>0||a.stun>0||a.dash>0)return;
@@ -199,13 +218,8 @@ function dash(a,dx,dz){
 }
 // Use the same solid footprints for movement, the dotted preview and the flail.
 // Houses have four flat walls and rounded contact at corners. Trees have round trunks.
-const walls=scenery.map(s=>{
- const a=s.copy.rotation.y,k=s.r/3.2;
- return {x:s.x,z:s.z,c:cos(a),s:sin(a),box:s.house,hx:2.08*k,hz:1.835*k,
-         r:s.r*.63,bound:s.house?2.8*k:s.r*.63}
-});
 const SKIN_EPS=1e-5;
-const walkSpeed=a=>(a===hero?6.12:5.28)/(1+.245*factor(a)+.049*weight(a));
+const walkSpeed=a=>(a.human?6.12:5.28)/(1+.245*factor(a)+.049*weight(a));
 
 // Return a normal pointing into free space, and signed clearance from a solid.
 function separation(o,w){
@@ -333,6 +347,7 @@ function shotPath(a,dx,dz,rad=radius(a)){
  return path
 }
 function crossesLeg(o,x,z,dx,dz,r){
+ if(o.x<min(x,x+dx)-r||o.x>max(x,x+dx)+r||o.z<min(z,z+dz)-r||o.z>max(z,z+dz)+r)return false;
  const u=clamp(((o.x-x)*dx+(o.z-z)*dz)/(dx*dx+dz*dz||1));
  const q={x:x+dx*u,z:z+dz*u};
  return dist(o,q)<r&&clearLeg(q,o,0)
@@ -344,7 +359,7 @@ function strikeLeg(a,to,returning){
  if(!returning&&a.p>=110&&pillars.some(p=>crossesLeg(p,x,z,dx,dz,2.52))){
   setStage(a,'hold',exposure(a)+1.39);a.mag=1.46;
   const n=a.p*.12;a.p-=n;loot(to,n,7);emit('magnet',to);
-  if(a===hero)notice('MAGNET!  •  −12% POWER');return false
+  if(a.human)notice(a,'MAGNET!  •  −12% POWER');return false
  }
  for(const t of targets)if(onField(t)&&crossesLeg(t,x,z,dx,dz,a.rad+.73)){
   smash(t,a);a.hitCount++;if(!onField(a))return false
@@ -371,14 +386,14 @@ function fly(a,distance){
   if(q.bounce){
 
    if(a.lastBounce===undefined||elapsed-a.lastBounce>.055){
-    emit('bounce',{x:q.x-q.nx*a.rad,z:q.z-q.nz*a.rad},{mine:a===hero});
+    emit('bounce',{x:q.x-q.nx*a.rad,z:q.z-q.nz*a.rad},{mine:a.id});
     a.lastBounce=elapsed
    }
   }
  }
  if(a.next>=a.path.length){
   setStage(a,'hold',exposure(a)*(a.hitCount?.64:1));
-  emit('land',{x:a.bx,z:a.bz},{r:a.rad,mine:a===hero})
+  emit('land',{x:a.bx,z:a.bz},{r:a.rad,mine:a.id})
  }
 }
 // Record bends around cover. Pull straight towards the moving player whenever possible.
@@ -435,8 +450,8 @@ function weapon(a,dt){
   a.next=1;a.rope=[a.path[0]];
   a.bx=a.path[0].x;a.bz=a.path[0].z;a.hits=new Set();a.hitCount=0;
   a.length=a.path[a.path.length-1].d;a.rad=a.path.rad;a.damage=impact(a);a.swing=.23;a.lastBounce=undefined;
-  setStage(a,'out',.234+.11*min(3,factor(a)));emit('throw',a,{mine:a===hero});
-  if(a===hero)stats.shots++
+  setStage(a,'out',.234+.11*min(3,factor(a)));emit('throw',a,{mine:a.id});
+  if(a.human)a.stats.shots++
  }
  if(a.stage==='out'){
   const t=clamp(1-a.time/a.full);
@@ -449,7 +464,7 @@ function weapon(a,dt){
  }else if(a.stage==='back'){
   reel(a,clamp(1-a.time/a.full)**1.46);
   if(!onField(a))return;
-  if(a.time<=0){a.stage='ready';a.wait=a===hero?.038:rand(.57,1.32);if(a===hero)emit('ready',a)}
+  if(a.time<=0){a.stage='ready';a.wait=a.human?.038:rand(.57,1.32);if(a.human)emit('ready',a,{mine:a.id,private:true})}
  }
  if(a.stage==='out'||a.stage==='back')emit('trail',{x:a.bx,z:a.bz},{skin:a.skin,r:a.rad})
 }
@@ -475,7 +490,7 @@ function brain(a,dt){
    if(b.p<a.p*.34&&dist(a,b)>3.5)continue;
    let danger=b.hp/health(b),weak=b.stage==='hold'||b.stage==='back';
    let value=1.22+4.95*a.bold+2*(1-danger)+(weak?3:0)-max(0,factor(b)-factor(a))*6;
-   consider(b,value,b===hero&&elapsed<22?1.8:1)
+   consider(b,value,b.human&&elapsed-b.joined<22?1.8:1)
   }
   for(let b of units)if(b!==a&&onField(b)&&b.stage==='wind'&&dist(a,b)<reach(b)+.9){
    let rx=a.x-b.x,rz=a.z-b.z;
@@ -506,8 +521,8 @@ function contain(o,r=R){
 }
 // Only a rival KO interrupts the extra decay. Respawning, collecting coins
 // and hitting neutral targets do not refresh the clock. No KO penalty in solo.
-function drySpell(a){
- return mode==='chill'?0:clamp((elapsed-a.lastKO-40)/45)
+function drySpell(a,currentMode=mode,currentElapsed=elapsed){
+ return currentMode==='chill'?0:clamp((currentElapsed-a.lastKO-40)/45)
 }
 function decay(a,dt){
  const natural=max(0,a.p-175)*(mode==='chill'?.0031:.0028+.00046*clamp((a.p-600)/850));
@@ -515,19 +530,21 @@ function decay(a,dt){
  a.p-=(natural+idle)*dt;
  a.hp=min(a.hp,health(a))
 }
-function tick(dt,input){
+function tick(dt){
  if(roundOver)return;
  elapsed+=dt;remaining-=dt;
  if(remaining<=0){remaining=0;roundOver=true;return}
  for(let a of units){
-  if(a.dead>0){a.dead-=dt;if(a.dead<=0){spawn(a);if(a===hero)notice('BACK IN THE ARENA')}continue}
+  if(a.dead>0){a.input.dash=a.input.gift=false;a.dead-=dt;if(a.dead<=0){spawn(a);if(a.human)notice(a,'BACK IN THE ARENA')}continue}
   for(let k of ['stun','dashCD','dash','hurt','safe','giftCD','wait','mag','swing','streak','peace'])a[k]=max(0,a[k]-dt);
-  if(a===hero){
+  if(a.human){
+   const input=a.input;
    a.dx=input.dx;a.dz=input.dz;
    a.aimX=input.x;a.aimZ=input.z;
    if(input.dash)dash(a,a.dx,a.dz);
    if(input.gift)share(a);
-   if(input.attack)throwBall(a)
+   if(input.attack)throwBall(a);
+   input.dash=input.gift=false;
   }else brain(a,dt);
   a.quiet+=dt;if(a.quiet>4)a.hp+=15*dt;
   decay(a,dt);
@@ -537,7 +554,6 @@ function tick(dt,input){
   a.walk+=dt*hypot(a.vx,a.vz)*2.73;a.kx*=exp(-dt*9);a.kz*=exp(-dt*9);
   fitSolid(a,.31,0);weapon(a,dt)
  }
- input.dash=input.gift=false;
  for(let o of targets){
   if(o.dead>0){o.dead-=dt;if(o.dead<=0)placeTarget(o,false);continue}
   if(o.kind===3){o.change-=dt;if(o.change<0){o.change=rand(.7,3.4);o.dir=rand(0,TAU)}
@@ -560,9 +576,16 @@ function tick(dt,input){
    if(r<.8){
     // Loose bounties taper for giants. Direct duel rewards and gifts stay intact.
     const value=d.ko?d.v/(1+.00042*max(0,near.p-600)):d.v;
-    earn(near,value);if(near===hero)emit('coin',d);d.t=100}
+    earn(near,value);if(near.human)emit('coin',d,{mine:near.id,private:true});d.t=100}
   }
   if(d.t>18)drops.splice(i,1)
  }
  updateHearts(dt);
 }
+
+return {rules,reset,assign,tick,radius,weight,health,impact,reach,size,factor,tier,titles,recallTime,onField,shotPath,drySpell,CORE,MAX_RADIUS,
+ get units(){return units},get targets(){return targets},get drops(){return drops},get hearts(){return hearts},get remaining(){return remaining},
+ get elapsed(){return elapsed},get mode(){return mode},get roundOver(){return roundOver},
+ drainEvents(){const out=events;events=[];return out}};
+}
+if(typeof module!=='undefined')module.exports=createSimulation;

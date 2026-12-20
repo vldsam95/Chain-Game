@@ -48,3 +48,5 @@ h1{font-size:clamp(30px,6vh,50px);margin:0 0 2vh;color:#ffd552}
 
 .weaponStats{display:flex;justify-content:space-evenly;gap:12px;margin:14px 0;padding:12px;background:#0b1e37;border-radius:12px;font:clamp(14px,2.3vh,19px) arena;color:#90dfff}
 .weaponStats b{display:block;color:#ffda51}
+
+#network{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:10;background:#091b36ed;border:1px solid #7bf7ff;padding:8px 18px;border-radius:12px;color:#7bf7ff;font:700 18px arena,Arial;pointer-events:none}
