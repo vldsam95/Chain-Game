@@ -1,26 +1,27 @@
 "use strict";
 // Each arena has independent state. Browser and Node use the same physics.
 function createSimulation(shared=typeof module==='undefined'?world:require('./world.js')){
-const {PI,TAU,R,SKIN_COUNT,cos,sin,hypot,abs,sqrt,min,max,atan2,exp,clamp,mix,dist,pillars,walls}=shared;
+const {PI,TAU,R,SKIN_COUNT,cos,sin,hypot,abs,sqrt,min,max,atan2,exp,clamp,mix,dist,dist2,pillars,walls}=shared;
 const rand=(a=0,b=1)=>a+(b-a)*Math.random();
 // All times in seconds. Positions are in the horizontal XZ plane.
-const rules={blitz:[1800,22],wild:[1800,30],chill:[Infinity,0]};
+const ROUND_SECONDS=1800,BOT_COUNT=22;
 const names=['Pip','Ember','Nyx','Bolt','Taro','Miso','Oak','Juno','Finn','Zola','Milo','Ash','Kite','Lux','Fizz','Ivy','Ace','Nova','Sol','Echo','Rune','Bram','Luna','Boo','Gale','Mint','Jojo','Koi','Ray','Gus','Flint'];
 const ranks=[10,45,110,210,360,600,1000,1600,2500],titles=['Squire','Knight','Champion','Warlord','Titan','Colossus','Legend','Mythic','Eternal'];
-const tier=p=>ranks.filter(n=>p>=n).length-1;
+function tier(p){let i=0;while(i+1<ranks.length&&p>=ranks[i+1])i++;return i}
 // The power curve is independent of appearance and travel distance.
 // Keep the previous limiting radius. Buying a given early size costs 10% more power.
 const BASE=.51, MAX_RADIUS=9, HALF=MAX_RADIUS*.5, LETHAL=MAX_RADIUS*.81;
 const factor=a=>sqrt(max(0,a.p-10)/390);
 function radius(a){
+ if(a.radiusPower===a.p)return a.cachedRadius;
  const p=10+max(0,a.p-10)/1.1;
  const extra=max(0,p-570);
  const r=BASE+1.07*sqrt((p-10)/390)+.32*Math.log1p(max(0,p-210)/290)
-          +.00125*extra*(1-exp(-extra/230));
+          +(extra>0?.00125*extra*(1-exp(-extra/230)):0);
  const late=max(0,r-HALF);
- const expanded=r+.28*(late-.45*(1-exp(-late/.45)));
+ const expanded=late>0?r+.28*(late-.45*(1-exp(-late/.45))):r;
  const tail=max(0,expanded-7.5);
- return min(7.5,expanded)+1.5*tail/(1.5+tail)
+ a.radiusPower=a.p;a.cachedRadius=min(7.5,expanded)+1.5*tail/(1.5+tail);return a.cachedRadius
 }
 const weight=a=>radius(a)-BASE;
 function strength(r){
@@ -38,7 +39,7 @@ const exposure=a=>.32+min(4.6,1.14*factor(a)**1.65/(1+.19*factor(a)));
 const recallTime=a=>.256+.235*min(3,factor(a))+.048*weight(a);
 const onField=(a)=>a.dead<=0;
 let hearts=[],nextHeart=0;
-let units=[],targets=[],drops=[],remaining,elapsed,mode,events=[],roundOver;
+let units=[],targets=[],drops=[],remaining,elapsed,events=[],roundOver;
 function emit(type,o,data={}){events.push({type,x:o.x,z:o.z,...data})}
 function label(o,text,color='#fff',big=false){emit('text',o,{text,color,big})}
 function notice(a,text){emit('notice',a,{text,mine:a.id,private:true})}
@@ -76,15 +77,15 @@ function spawn(o){
  Object.assign(o,{x,z,dx:0,dz:1,vx:0,vz:0,kx:0,kz:0,stage:'ready',time:0,dead:0,stun:0,dash:0,dashCD:0,giftCD:0,hurt:0,safe:2,quiet:0,think:0,goal:null,aimX:0,aimZ:1,walk:0,mag:0,wait:rand(.2,.9),swing:0,streak:0,combo:0,peace:5});
  o.hp=health(o)
 }
-function newUnit(id,skin,human){
- const o={id,lastKO:elapsed,joined:elapsed,name:human?'Knight '+(id+1):names[id%names.length],skin,p:10,skill:rand(.32,.93),bold:rand(.35,1),human,
+function newUnit(id,skin,human,name){
+ const o={id,lastKO:elapsed,joined:elapsed,name:human?(name||'Knight '+(id+1)):names[id%names.length],skin,p:10,skill:rand(.32,.93),bold:rand(.35,1),human,ack:-1,
   stats:{kills:0,broken:0,peak:10,combo:0,deaths:0,hits:0,shots:0},input:{dx:0,dz:0,x:0,z:1,attack:false,dash:false,gift:false}};
  spawn(o);if(human){o.safe=4;o.wait=0}
  return o;
 }
-function assign(id,skin,human){
+function assign(id,skin,human,name){
  const previous=units[id];
- const o=newUnit(id,skin,human);
+ const o=newUnit(id,skin,human,name);
  units[id]=o;
  if(previous){
   for(const a of units)if(a.goal===previous){a.goal=null;a.think=0}
@@ -92,11 +93,10 @@ function assign(id,skin,human){
  }
  return o;
 }
-function reset(m,skin=0,local=false){
- mode=m;remaining=rules[m][0];elapsed=0;roundOver=false;events=[];units=[];targets=[];drops=[];hearts=[];
- for(let i=0;i<=rules[m][1];i++){
-  let o=newUnit(i,i?(skin+i)%SKIN_COUNT:skin,local&&i===0);
-  if(local&&i===0){o.x=0;o.z=HOME}
+function reset(){
+ remaining=ROUND_SECONDS;elapsed=0;roundOver=false;events=[];units=[];targets=[];drops=[];hearts=[];
+ for(let i=0;i<=BOT_COUNT;i++){
+  let o=newUnit(i,i%SKIN_COUNT,false);
   units.push(o);
  }
  function target(k,x,z,core=false){
@@ -190,7 +190,7 @@ function smash(o,a,depth=0){
  if(a.human)a.stats.broken++;
  a.combo=a.streak>0?a.combo+1:1;a.streak=1.34;
  if(a.human)a.stats.combo=max(a.stats.combo,a.combo);
- const scale=mode==='chill'?(a.p/300)**1.35:(a.p/165)**1.65;
+ const scale=(a.p/165)**1.65;
  let gain=[5,6,6,9,13][o.kind]/(1+scale);
  if(onField(a))earn(a,gain*.74);
  loot(o,gain*.26,o.kind===4?4:2);
@@ -466,7 +466,6 @@ function weapon(a,dt){
   if(!onField(a))return;
   if(a.time<=0){a.stage='ready';a.wait=a.human?.038:rand(.57,1.32);if(a.human)emit('ready',a,{mine:a.id,private:true})}
  }
- if(a.stage==='out'||a.stage==='back')emit('trail',{x:a.bx,z:a.bz},{skin:a.skin,r:a.rad})
 }
 function brain(a,dt){
  a.think-=dt;
@@ -521,14 +520,26 @@ function contain(o,r=R){
 }
 // Only a rival KO interrupts the extra decay. Respawning, collecting coins
 // and hitting neutral targets do not refresh the clock. No KO penalty in solo.
-function drySpell(a,currentMode=mode,currentElapsed=elapsed){
- return currentMode==='chill'?0:clamp((currentElapsed-a.lastKO-40)/45)
+function drySpell(a,currentElapsed=elapsed){
+ return clamp((currentElapsed-a.lastKO-40)/45)
 }
 function decay(a,dt){
- const natural=max(0,a.p-175)*(mode==='chill'?.0031:.0028+.00046*clamp((a.p-600)/850));
+ const natural=max(0,a.p-175)*(.0028+.00046*clamp((a.p-600)/850));
  const idle=max(0,a.p-360)*.0035*drySpell(a);
  a.p-=(natural+idle)*dt;
  a.hp=min(a.hp,health(a))
+}
+// The same movement and wall collision are used for client visual prediction.
+function moveKnight(a,dt){
+  let speed=walkSpeed(a)*(a.stun?0:a.stage==='hold'?.74:1),l=max(1,hypot(a.dx,a.dz));
+  a.vx=mix(a.vx,a.dx*speed/l,dt*16);a.vz=mix(a.vz,a.dz*speed/l,dt*16);
+  a.x+=((a.dash?a.rx*21:a.vx)+a.kx)*dt;a.z+=((a.dash?a.rz*21:a.vz)+a.kz)*dt;
+  a.walk+=dt*hypot(a.vx,a.vz)*2.73;a.kx*=exp(-dt*9);a.kz*=exp(-dt*9);
+  fitSolid(a,.31,0);
+}
+function predictMove(a,dx,dz,dt){
+ a.dx=dx;a.dz=dz;a.stun=max(0,a.stun-dt);a.dash=max(0,a.dash-dt);
+ moveKnight(a,dt);
 }
 function tick(dt){
  if(roundOver)return;
@@ -539,6 +550,7 @@ function tick(dt){
   for(let k of ['stun','dashCD','dash','hurt','safe','giftCD','wait','mag','swing','streak','peace'])a[k]=max(0,a[k]-dt);
   if(a.human){
    const input=a.input;
+   a.ack=input.seq??a.ack;
    a.dx=input.dx;a.dz=input.dz;
    a.aimX=input.x;a.aimZ=input.z;
    if(input.dash)dash(a,a.dx,a.dz);
@@ -548,11 +560,7 @@ function tick(dt){
   }else brain(a,dt);
   a.quiet+=dt;if(a.quiet>4)a.hp+=15*dt;
   decay(a,dt);
-  let speed=walkSpeed(a)*(a.stun?0:a.stage==='hold'?.74:1),l=max(1,hypot(a.dx,a.dz));
-  a.vx=mix(a.vx,a.dx*speed/l,dt*16);a.vz=mix(a.vz,a.dz*speed/l,dt*16);
-  a.x+=((a.dash?a.rx*21:a.vx)+a.kx)*dt;a.z+=((a.dash?a.rz*21:a.vz)+a.kz)*dt;
-  a.walk+=dt*hypot(a.vx,a.vz)*2.73;a.kx*=exp(-dt*9);a.kz*=exp(-dt*9);
-  fitSolid(a,.31,0);weapon(a,dt)
+  moveKnight(a,dt);weapon(a,dt)
  }
  for(let o of targets){
   if(o.dead>0){o.dead-=dt;if(o.dead<=0)placeTarget(o,false);continue}
@@ -561,19 +569,25 @@ function tick(dt){
  }
  // Keep bodies separate during close combat. A dash can pass through.
  for(let i=0;i<units.length;i++)for(let j=i+1;j<units.length;j++){
-   let a=units[i],b=units[j],d=dist(a,b);
-   if(d<=0||d>2.8||!onField(a)||!onField(b)||a.dash||b.dash)continue;
+   let a=units[i],b=units[j];
+   if(!onField(a)||!onField(b)||a.dash||b.dash)continue;
+   const squared=dist2(a,b);if(squared<=0||squared>7.84)continue;
+   const d=sqrt(squared);
    const spacing=.824*(size(a)+size(b));if(d>spacing)continue;
    let f=(spacing-d)*.34/d,x=(b.x-a.x)*f,z=(b.z-a.z)*f;
    a.x-=x;a.z-=z;b.x+=x;b.z+=z;fitSolid(a,.31,0);fitSolid(b,.31,0)
  }
  for(let i=drops.length-1;i>=0;i--){
   let d=drops[i];d.t+=dt;d.x+=d.vx*dt;d.z+=d.vz*dt;d.vx*=exp(-4*dt);d.vz*=exp(-4*dt);if(d.ko&&d.t<1.8)fitSolid(d,.35);else contain(d);
-  let near=null,r=2.69;
-  if(d.t>(d.ko?.68:.22))for(let a of units)if(onField(a)&&(a!==d.owner||d.t>3)&&dist(a,d)<r){r=dist(a,d);near=a}
+  let near=null,r2=2.69*2.69;
+  if(d.t>(d.ko?.68:.22))for(const a of units){
+   if(!onField(a)||(a===d.owner&&d.t<=3))continue;
+   const squared=dist2(a,d);
+   if(squared<r2){r2=squared;near=a}
+  }
   if(near){
    let f=min(1,dt*11);d.x=mix(d.x,near.x,f);d.z=mix(d.z,near.z,f);
-   if(r<.8){
+   if(r2<.64){
     // Loose bounties taper for giants. Direct duel rewards and gifts stay intact.
     const value=d.ko?d.v/(1+.00042*max(0,near.p-600)):d.v;
     earn(near,value);if(near.human)emit('coin',d,{mine:near.id,private:true});d.t=100}
@@ -583,9 +597,9 @@ function tick(dt){
  updateHearts(dt);
 }
 
-return {rules,reset,assign,tick,radius,weight,health,impact,reach,size,factor,tier,titles,recallTime,onField,shotPath,drySpell,CORE,MAX_RADIUS,
+return {reset,assign,tick,radius,weight,health,impact,reach,size,factor,tier,titles,recallTime,onField,shotPath,drySpell,predictMove,CORE,MAX_RADIUS,
  get units(){return units},get targets(){return targets},get drops(){return drops},get hearts(){return hearts},get remaining(){return remaining},
- get elapsed(){return elapsed},get mode(){return mode},get roundOver(){return roundOver},
+ get elapsed(){return elapsed},get roundOver(){return roundOver},
  drainEvents(){const out=events;events=[];return out}};
 }
 if(typeof module!=='undefined')module.exports=createSimulation;

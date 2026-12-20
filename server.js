@@ -8,9 +8,10 @@ const {WebSocketServer,WebSocket}=require('ws');
 const createSimulation=require('./sim');
 const protocol=require('./protocol');
 const {SKIN_COUNT}=require('./world');
+const ASSET_VERSION=require('./package.json').version;
 const PORT=Number(process.env.PORT||4387),HOST=process.env.HOST||'127.0.0.1';
 const origins=new Set((process.env.ALLOWED_ORIGINS||`http://localhost:${PORT},http://127.0.0.1:${PORT}`).split(',').map(s=>s.trim()));
-const MAX_ROOMS=4,MAX_SOCKETS=150,MAX_IP=40,GRACE=12000,STEP=1000/60,SNAPSHOT_EVERY=3;
+const MAX_SOCKETS=40,MAX_IP=30,GRACE=12000,STEP=1000/60,SNAPSHOT_EVERY=3;
 const ROOM_SECONDS=Number(process.env.ROUND_SECONDS||1800);
 const WARNING_SECONDS=Number(process.env.WARNING_SECONDS||300);
 if(!Number.isFinite(ROOM_SECONDS)||ROOM_SECONDS<1||ROOM_SECONDS>1800||!Number.isFinite(WARNING_SECONDS)||WARNING_SECONDS<1||WARNING_SECONDS>=ROOM_SECONDS)throw new Error('Invalid round timing');
@@ -21,20 +22,23 @@ const assets=new Map([
  ['/style.css',['style.css','text/css; charset=utf-8']],...['body.ttf','display.ttf'].map(f=>['/'+f,[f,'font/ttf']]),
  ...['barlow-condensed-license.txt','montserrat-license.txt','THREE-LICENSE.txt'].map(f=>['/'+f,[f,'text/plain; charset=utf-8']])
 ]);
-const headers={'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer',
+const staticFiles=new Map([...assets].map(([url,[file,type]])=>[url,{body:fs.readFileSync(path.join(__dirname,file)),type}]));
+const headers={'X-Robots-Tag':'noindex, nofollow, noarchive','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer',
  'Content-Security-Policy':`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ${[...origins].map(o=>o.replace(/^http/,'ws')).join(' ')}; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`};
 const server=http.createServer({maxHeaderSize:8192,requestTimeout:10000,headersTimeout:10000},(req,res)=>{
  res.setHeader('Cache-Control','no-store');
  for(const [k,v] of Object.entries(headers))res.setHeader(k,v);
  if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405,{'Allow':'GET, HEAD'}).end();return}
- const url=req.url.split('?')[0];
+ const [url,query]=req.url.split('?');
+ if(url==='/robots.txt'){res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8'}).end(req.method==='HEAD'?undefined:'User-agent: *\nDisallow:\n');return}
  if(url==='/healthz'){
-  const payload=JSON.stringify({ok:true,version:protocol.VERSION,rooms:[...rooms].map(r=>({mode:r.mode,players:r.members.size,bots:r.sim.units.length-r.members.size,round:r.round,remaining:Math.max(0,Math.ceil((r.endsAt-performance.now())/1000))}))});
+  const payload=JSON.stringify({ok:true,version:protocol.VERSION,rooms:[...rooms].map(r=>({mode:r.mode,players:r.members.size,bots:r.sim.units.length-r.members.size,round:r.round,tickHz:r.tickHz,snapshotHz:r.snapshotHz,remaining:Math.max(0,Math.ceil((r.endsAt-performance.now())/1000))}))});
   res.writeHead(200,{'Content-Type':'application/json'}).end(req.method==='HEAD'?undefined:payload);return;
  }
- const asset=assets.get(url);
+ const asset=staticFiles.get(url);
  if(!asset){res.writeHead(404).end();return}
- const [f,type]=asset,body=fs.readFileSync(path.join(__dirname,f));
+ const {type,body}=asset;
+ if(url!=='/'&&url!=='/index.html'&&query==='v='+ASSET_VERSION)res.setHeader('Cache-Control','public, max-age=31536000, immutable');
  res.writeHead(200,{'Content-Type':type,'Content-Length':body.length});res.end(req.method==='HEAD'?undefined:body);
 });
 const wss=new WebSocketServer({noServer:true,maxPayload:1024,perMessageDeflate:false});
@@ -47,16 +51,20 @@ server.on('upgrade',(req,socket,head)=>{
  if(req.url!=='/ws'||!origins.has(req.headers.origin)){reject(socket,'403 Forbidden');return}
  const ip=ipFor(req);
  if(wss.clients.size>=MAX_SOCKETS||(ips.get(ip)||0)>=MAX_IP){reject(socket,'429 Too Many Requests');return}
+ socket.setNoDelay(true);
  wss.handleUpgrade(req,socket,head,ws=>{ws.ip=ip;wss.emit('connection',ws)});
 });
 function send(ws,data){
  if(ws?.readyState!==WebSocket.OPEN)return;
- if(ws.bufferedAmount>256*1024){ws.terminate();return}
- ws.send(Buffer.isBuffer(data)?data:JSON.stringify(data),{binary:false},err=>{if(err)ws.terminate()});
+ if(ws.bufferedAmount>64*1024){ws.terminate();return}
+ const binary=data instanceof Uint8Array;
+ ws.send(binary?data:JSON.stringify(data),{binary},err=>{if(err)ws.terminate()});
 }
-function newRoom(mode){
- const sim=createSimulation();sim.reset(mode);
- const room={mode,sim,members:new Map(),round:1,map:protocol.map(sim),events:[],ticks:0,endsAt:performance.now()+ROOM_SECONDS*1000,warned:false};
+function newRoom(){
+ const sim=createSimulation();sim.reset();
+ const now=performance.now();
+ const room={mode:'quick',sim,members:new Map(),round:1,map:protocol.map(sim),targetState:protocol.targetState(sim),events:[],ticks:0,due:false,endsAt:now+ROOM_SECONDS*1000,warned:false,
+  sampleAt:now,sampleTicks:0,sampleFrames:0,tickHz:0,snapshotHz:0};
  rooms.add(room);return room;
 }
 function neutral(session){
@@ -72,21 +80,26 @@ function release(session){
 }
 function welcome(ws,session){
  const r=session.room;
- send(ws,{type:'joined',version:protocol.VERSION,token:session.token,id:session.id,mode:r.mode,round:r.round,map:r.map,state:{...protocol.pack(r.sim),remaining:Math.max(0,(r.endsAt-performance.now())/1000)}});
+ send(ws,{type:'joined',version:protocol.VERSION,token:session.token,id:session.id,mode:r.mode,round:r.round,map:r.map,state:protocol.pack(r.sim,r.targetState,Math.max(0,(r.endsAt-performance.now())/1000))});
 }
 function join(ws,msg){
- if(ws.session||msg.version!==protocol.VERSION||!['blitz','wild'].includes(msg.mode)||!Number.isInteger(msg.skin)||msg.skin<0||msg.skin>=SKIN_COUNT){ws.close(1008,'Invalid join');return}
+ if(msg.version!==protocol.VERSION){send(ws,{type:'error',message:'The game was updated. Reload this page.'});ws.close(1008,'Update required');return}
+ const name=protocol.normalizeName(msg.name);
+ if(ws.session||msg.mode!=='quick'||!Number.isInteger(msg.skin)||msg.skin<0||msg.skin>=SKIN_COUNT||!name){ws.close(1008,'Invalid join');return}
  let session=typeof msg.token==='string'?sessions.get(msg.token):null;
- if(session&&session.mode===msg.mode&&(session.ws||session.expiresAt>Date.now())){
+ if(session&&(session.ws||session.expiresAt>Date.now())){
   if(session.ws){session.ws.session=null;session.ws.terminate()}
-  session.ws=ws;session.expiresAt=0;session.lastInput=Date.now();session.seq=-1;ws.session=session;neutral(session);welcome(ws,session);return;
+  session.ws=ws;session.expiresAt=0;session.lastInput=Date.now();session.seq=-1;ws.session=session;neutral(session);
+  session.room.sim.units[session.id].ack=-1;session.room.sim.units[session.id].input.seq=-1;welcome(ws,session);return;
  }
- let room=[...rooms].find(r=>r.mode===msg.mode&&r.members.size<r.sim.units.length);
- if(!room&&rooms.size<MAX_ROOMS)room=newRoom(msg.mode);
- if(!room){send(ws,{type:'error',message:'All arenas are full. Try again shortly.'});ws.close(1013,'Arena full');return}
+ if([...sessions.values()].some(s=>s.name.toLowerCase()===name.toLowerCase())){
+  send(ws,{type:'error',message:'That name is already in the arena. Choose another name.'});ws.close(1008,'Name in use');return;
+ }
+ const room=[...rooms][0]||newRoom();
  const id=room.sim.units.findIndex(a=>!a.human);
- session={token:randomBytes(24).toString('base64url'),id,mode:msg.mode,skin:msg.skin,room,ws,expiresAt:0,lastInput:Date.now(),seq:-1};
- room.sim.assign(id,msg.skin,true);room.members.set(id,session);sessions.set(session.token,session);ws.session=session;welcome(ws,session);
+ if(id<0){send(ws,{type:'error',message:'The arena is full. Try again shortly.'});ws.close(1013,'Arena full');return}
+ session={token:randomBytes(24).toString('base64url'),id,name,skin:msg.skin,room,ws,expiresAt:0,lastInput:Date.now(),seq:-1};
+ room.sim.assign(id,msg.skin,true,name);room.members.set(id,session);sessions.set(session.token,session);ws.session=session;welcome(ws,session);
 }
 function readInput(session,msg){
  if(!Array.isArray(msg)||msg.length!==8)return false;
@@ -97,7 +110,7 @@ function readInput(session,msg){
  input.dx=dx/move;input.dz=dz/move;
  if(aim>.001){input.x=x/aim;input.z=z/aim}
  input.attack=attack;input.dash||=dash;input.gift||=gift;
- session.seq=seq;session.lastInput=Date.now();return true;
+ input.seq=seq;session.seq=seq;session.lastInput=Date.now();return true;
 }
 wss.on('connection',ws=>{
  ips.set(ws.ip,(ips.get(ws.ip)||0)+1);ws.alive=true;ws.budget=80;ws.refill=performance.now();
@@ -110,6 +123,7 @@ wss.on('connection',ws=>{
   let msg;try{msg=JSON.parse(buf.toString())}catch{ws.close(1007,'Invalid JSON');return}
   if(!ws.session){if(msg?.type==='join')join(ws,msg);else ws.close(1008,'Join required');return}
   if(msg?.type==='leave'){release(ws.session);return}
+  if(msg?.type==='ping'&&typeof msg.t==='number'&&Number.isFinite(msg.t)){send(ws,{type:'pong',t:msg.t});return}
   if(!readInput(ws.session,msg))ws.close(1008,'Invalid input');
  });
  ws.on('close',()=>{
@@ -120,9 +134,9 @@ wss.on('connection',ws=>{
 function resetRoom(r,now){
  const ranks=[...r.sim.units].sort((a,b)=>b.p-a.p);
  const results=new Map([...r.members].map(([id])=>[id,{rank:ranks.findIndex(a=>a.id===id)+1,power:Math.floor(r.sim.units[id].p)}]));
- r.sim.reset(r.mode);r.round++;r.map=protocol.map(r.sim);r.events=[];r.endsAt=now+ROOM_SECONDS*1000;r.warned=false;
- for(const session of r.members.values())r.sim.assign(session.id,session.skin,true);
- const state=protocol.pack(r.sim);state.remaining=ROOM_SECONDS;
+ r.sim.reset();r.round++;r.map=protocol.map(r.sim);r.targetState=protocol.targetState(r.sim);r.events=[];r.due=false;r.endsAt=now+ROOM_SECONDS*1000;r.warned=false;
+ for(const session of r.members.values())r.sim.assign(session.id,session.skin,true,session.name);
+ const state=protocol.pack(r.sim,r.targetState,ROOM_SECONDS);
  for(const session of r.members.values())send(session.ws,{type:'reset',round:r.round,map:r.map,state,result:results.get(session.id)});
 }
 function step(now){
@@ -133,11 +147,22 @@ function step(now){
  for(const r of rooms){
   if(now>=r.endsAt||r.sim.roundOver){resetRoom(r,now);continue}
   if(!r.warned&&r.endsAt-now<=WARNING_SECONDS*1000){r.warned=true;r.events.push({type:'notice',text:WARNING_SECONDS===300?'ARENA RESET IN 5 MINUTES':'ARENA RESET SOON'})}
-  r.sim.tick(1/60);r.events.push(...r.sim.drainEvents());
-  if(++r.ticks%SNAPSHOT_EVERY!==0)continue;
-  const state=protocol.pack(r.sim);state.remaining=Math.max(0,(r.endsAt-now)/1000);
-  const packet=Buffer.from(JSON.stringify({type:'state',round:r.round,state,events:r.events}));r.events=[];
-  for(const s of r.members.values())send(s.ws,packet);
+  r.sim.tick(1/60);r.events.push(...r.sim.drainEvents());r.sampleTicks++;
+  if(++r.ticks%SNAPSHOT_EVERY===0)r.due=true;
+ }
+}
+function broadcast(now){
+ for(const r of rooms){
+  if(r.due){
+   const targets=protocol.targetState(r.sim);
+   const packet=protocol.encodeFrame(r.sim,r.round,Math.max(0,(r.endsAt-now)/1000),r.events,r.targetState,targets);
+   r.targetState=targets;r.events=[];r.due=false;r.sampleFrames++;
+   for(const s of r.members.values())send(s.ws,packet);
+  }
+  if(now-r.sampleAt>=1000){
+   const seconds=(now-r.sampleAt)/1000;r.tickHz=Math.round(r.sampleTicks/seconds);r.snapshotHz=Math.round(r.sampleFrames/seconds);
+   r.sampleAt=now;r.sampleTicks=0;r.sampleFrames=0;
+  }
  }
 }
 let next=performance.now();
@@ -145,6 +170,7 @@ const loop=setInterval(()=>{
  const now=performance.now();let ticks=0;
  while(now>=next&&ticks++<5){step(now);next+=STEP}
  if(now-next>5*STEP)next=now+STEP;
+ broadcast(performance.now());
 },8);
 const heartbeat=setInterval(()=>{for(const ws of wss.clients){if(!ws.alive){ws.terminate();continue}ws.alive=false;ws.ping()}},10000);
 function shutdown(){clearInterval(loop);clearInterval(heartbeat);for(const ws of wss.clients)ws.terminate();server.close(()=>process.exit(0))}

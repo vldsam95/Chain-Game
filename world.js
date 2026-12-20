@@ -5,7 +5,10 @@ const world = (() => {
  const PI=Math.PI,TAU=2*PI,R=58,SKIN_COUNT=16;
  const {cos,sin,hypot,abs,sqrt,min,max,atan2,exp}=Math;
  const clamp=(x,a=0,b=1)=>max(a,min(b,x));
- const mix=(a,b,t)=>a+(b-a)*t,dist=(a,b)=>hypot(a.x-b.x,a.z-b.z);
+ const mix=(a,b,t)=>a+(b-a)*t;
+ // Arena coordinates are bounded, so squared distance is safe and avoids Math.hypot's general-purpose overhead.
+ const dist2=(a,b)=>{const x=a.x-b.x,z=a.z-b.z;return x*x+z*z};
+ const dist=(a,b)=>sqrt(dist2(a,b));
  function random(seed=8123){
   return (a=0,b=1)=>{seed=seed*16807%2147483647;return a+(b-a)*seed/2147483647};
  }
@@ -40,6 +43,6 @@ const world = (() => {
   const r=s.r*s.scale*scale,k=r/3.2,box=s.model==='house';
   return {x:s.x*scale,z:s.z*scale,c:cos(s.angle),s:sin(s.angle),box,hx:2.08*k,hz:1.835*k,r:r*.63,bound:box?2.8*k:r*.63};
  });
- return {PI,TAU,R,SKIN_COUNT,cos,sin,hypot,abs,sqrt,min,max,atan2,exp,clamp,mix,dist,random,layout,pillars,walls};
+ return {PI,TAU,R,SKIN_COUNT,cos,sin,hypot,abs,sqrt,min,max,atan2,exp,clamp,mix,dist,dist2,random,layout,pillars,walls};
 })();
 if(typeof module!=='undefined')module.exports=world;

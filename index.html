@@ -1,9 +1,10 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<title>Chain Mayhem 2.0 • Ironvale</title>
+<meta name="robots" content="noindex, nofollow, noarchive">
+<title>Chain Mayhem • Quick Game</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css"></head>
+<link rel="stylesheet" href="style.css?v=2.1.0"></head>
 <body>
 <canvas id="world"></canvas><canvas id="hud"></canvas>
 <div id="lobby">
@@ -23,10 +24,11 @@
  <use href="#title" y="7" style="filter:brightness(.51)"/>
  <use href="#title"/>
  </g></svg>
- <div class="bar mode">
-  <button id="modeBack" aria-label="Previous mode">&#8249;</button>
-  <div><b id="modeName">QUICK CLASH</b><small id="modeDesc">30 MIN &nbsp; • &nbsp; UP TO 22 BOTS</small></div>
-  <button id="modeNext" aria-label="Next mode">&#8250;</button>
+ <div class="bar mode"><div><b>QUICK GAME</b><small>30 MIN &nbsp; • &nbsp; UP TO 22 BOTS</small></div></div>
+ <div class="name-picker">
+  <label for="playerName">PLAYER NAME</label>
+  <div class="name-row"><input id="playerName" type="text" dir="auto" maxlength="16" autocomplete="nickname" spellcheck="false" placeholder="Your nickname"><button id="randomName" type="button" aria-label="Choose a random name" title="Random name">&#8635;</button></div>
+  <span id="nameError" role="alert" hidden></span>
  </div>
  <button id="play" class="big"><span></span> PLAY</button>
  </section>
@@ -49,8 +51,8 @@
 <div id="overlay" hidden><section id="dialog">
 <h1 id="heading"></h1><div id="message"></div>
 <button id="resume" class="big"></button><button id="home">MAIN MENU</button></section></div>
-<div id="error" hidden dir="rtl">המשחק לא הצליח להיטען. יש לחלץ את כל הקבצים יחד ולפתוח את index.html בכרום או ב־Edge עם האצת גרפיקה פעילה.</div>
+<div id="error" hidden dir="rtl">המשחק לא הצליח להיטען. יש לרענן את הדף ולוודא שהאצת גרפיקה פעילה בדפדפן.</div>
 <div id="network" role="status" hidden></div>
-<script src="world.js"></script>
-<script src="three.min.js"></script><script src="art.js"></script><script src="sim.js"></script><script src="protocol.js"></script><script src="play.js"></script>
+<script src="world.js?v=2.1.0"></script>
+<script src="three.min.js?v=2.1.0"></script><script src="art.js?v=2.1.0"></script><script src="sim.js?v=2.1.0"></script><script src="protocol.js?v=2.1.0"></script><script src="play.js?v=2.1.0"></script>
 </body></html>

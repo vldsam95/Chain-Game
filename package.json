@@ -1,9 +1,16 @@
 {
   "name": "chain-game",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "description": "Chain Mayhem multiplayer arena",
-  "scripts": {"start": "node server.js", "test": "node --test"},
-  "engines": {"node": ">=22"},
-  "dependencies": {"ws": "^8.18.3"}
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  }
 }

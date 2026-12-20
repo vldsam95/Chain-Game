@@ -1,15 +1,15 @@
 "use strict";
-const localSim=createSimulation();
-const {radius,weight,health,impact,reach,size,factor,tier,titles,recallTime,onField,shotPath,CORE,MAX_RADIUS}=localSim;
-let units=[],targets=[],drops=[],hearts=[],events=[],hero,stats,remaining=Infinity,elapsed=0,mode='chill',roundOver=false;
-const drySpell=a=>localSim.drySpell(a,mode,elapsed);
+const physics=createSimulation();
+const {radius,weight,health,impact,reach,size,factor,tier,titles,recallTime,onField,shotPath,predictMove,CORE,MAX_RADIUS}=physics;
+let units=[],targets=[],drops=[],hearts=[],events=[],hero,stats,remaining=0,elapsed=0;
+const drySpell=a=>physics.drySpell(a,elapsed);
 const $=s=>document.getElementById(s),hud=$('hud'),ctx=hud.getContext('2d');
-let W,H,dpr,small,aspect,state='menu',skin=0,selected=0,clock=0,pausedFrom,muted=false,ac;
-let px,zz,centerX,centerZ,scaleUI;
+let W,H,dpr,small,aspect,state='menu',skin=0,clock=0,pausedFrom,muted=false,ac;
+let px,zz,centerX,centerZ,scaleUI,quality=1,qualityTime=0,qualityFrames=0;
 const fog=new T.FogExp2(0x9ad8ff,.058);
 function resize(){
  W=innerWidth;H=innerHeight;aspect=W/H;small=aspect<=1;
- dpr=min(devicePixelRatio,1.65,2100/W);
+ dpr=min(devicePixelRatio,1.5,2100/W)*quality;
  renderer.setPixelRatio(dpr);renderer.setSize(W,H,false);
  hud.width=W*min(devicePixelRatio,2);hud.height=H*min(devicePixelRatio,2);
  ctx.setTransform(hud.width/W,0,0,hud.height/H,0,0);
@@ -36,7 +36,7 @@ function chime(f=460){note(f,f,.19);note(f*1.5,f*1.5,.27,.029,'sine',.078)}
 function crunch(power){
  note(173,33,.24,.115*power,'triangle');note(718,68,.115,.031*power,'sawtooth');note(91,36,.29,.093*power)
 }
-let shake=0,flash=0,stop=0,popups=[],specks=[],toast='',toastTime=0,hoops=[],prevCoin=0,lastSmash=-1;
+let shake=0,flash=0,popups=[],specks=[],toast='',toastTime=0,hoops=[],prevCoin=0,lastSmash=-1;
 const fx=new T.InstancedMesh(new T.BoxGeometry(),new T.MeshBasicMaterial(),780);
 const jewels=new T.InstancedMesh(new T.OctahedronGeometry(),new T.MeshStandardMaterial({roughness:.47,emissive:0x563327}),1400);
 const bounty=new T.InstancedMesh(makeBounty(),lit,512);
@@ -72,7 +72,7 @@ function effects(){
     break;
    case 'hit':
     shower(e,27,0xff6241);hoops.push({...e,t:0,c:'#fff4cc',r:1.88});
-    if(close){stop=.047;shake=.235;crunch(1.44);if(e.victim)flash=.4}
+    if(close){shake=.235;crunch(1.44);if(e.victim)flash=.4}
     break;
    case 'ko':shower(e,52,0xffcf43,1.32);hoops.push({...e,t:0,c:'#fff1b1',r:3.45});if(dist(e,hero)<10)note(344,48,.48,.058,'triangle');break;
    case 'magnet':shower(e,31,0x75feff);note(595,69,.32,.029,'square');break;
@@ -82,7 +82,6 @@ function effects(){
     break;
    case 'land':hoops.push({...e,t:0,c:'#fff1c2',r:e.r*1.86});if(e.mine){crunch(.5);shake=max(shake,.068)}break;
    case 'throw':if(e.mine){note(620,66,.214,.055,'triangle');note(1460,389,.097,.014,'square')}break;
-   case 'trail':shower(e,1,skins[e.skin][2],.53);break;
    case 'dash':shower(e,13,0xc7ffff,.72);if(dist(hero,e)<1)note(255,574,.146,.033,'triangle');break;
    case 'heal':
     shower(e,32,0x48ffac,.86);hoops.push({...e,t:0,c:'#82ffbd',r:2.07});
@@ -147,7 +146,7 @@ function addKnight(a){
 }
 function assemble(){
  for(let k of knights)if(k)disposeKnight(k);
- stageObjects.clear();knights=[];actors=[];popups=[];specks=[];hoops=[];shake=flash=toastTime=stop=0;
+ stageObjects.clear();knights=[];actors=[];popups=[];specks=[];hoops=[];shake=flash=toastTime=0;
  for(let a of units)addKnight(a);
  for(let t of targets){
   let p=group(stageObjects,t.x,0,t.z);
@@ -246,10 +245,10 @@ function arenaScene(dt){
 }
 const sx=x=>W/2+(x-centerX)*px,sz=(z,h=0)=>H/2+(z-centerZ)*zz-h*px*cy;
 const gold='#ffda51',cyan='#7bf7ff',red='#ff7169',panel='#081a35e8';
-function text(t,x,y,size,color='#fff',align='center',stroke=0,font='arena'){
+function text(t,x,y,size,color='#fff',align='center',stroke=0,font='arena',width){
  ctx.font=size+'px '+font+',Arial';ctx.textAlign=align;ctx.textBaseline='middle';ctx.lineJoin='round';
- if(stroke){ctx.lineWidth=stroke;ctx.strokeStyle='#061732e6';ctx.strokeText(t,x,y)}
- ctx.fillStyle=color;ctx.fillText(t,x,y)
+ if(stroke){ctx.lineWidth=stroke;ctx.strokeStyle='#061732e6';if(width)ctx.strokeText(t,x,y,width);else ctx.strokeText(t,x,y)}
+ ctx.fillStyle=color;if(width)ctx.fillText(t,x,y,width);else ctx.fillText(t,x,y)
 }
 function rectangle(x,y,w,h,r,c,border){
  ctx.fillStyle=c;ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill();
@@ -309,18 +308,16 @@ function board(){
  if(small){text(when,28,133,26,'white','left',4)}else{
   card(w/2-59,16,118,45);text(when,w/2,38,28,remaining<30?red:'#fff')
  }
- if(mode!=='chill'){
-  const count=units.filter(a=>a.human).length;
-  text(count+' PLAYERS  •  '+(units.length-count)+' BOTS',w/2,small?117:77,17,cyan,'center',3);
-  if(remaining<=300)text('ARENA RESETS IN '+when,w/2,small?151:128,small?15:19,gold,'center',3);
- }
+ const count=units.filter(a=>a.human).length;
+ text(count+' PLAYERS  •  '+(units.length-count)+' BOTS'+(pingMs===null?'':'  •  '+Math.round(pingMs)+' MS'),w/2,small?117:77,17,cyan,'center',3);
+ if(remaining<=300)text('ARENA RESETS IN '+when,w/2,small?151:128,small?15:19,gold,'center',3);
  if(!tiny&&units.length>1){
   let x=w-199,y=89;
   card(x,y,178,278);text('TOP 10',x+14,y+21,21,gold,'left');text('POWER',x+163,y+21,16,'#a9c8e3','right');
   ranked.slice(0,10).forEach((a,j)=>{
    let py=y+48+j*23;if(a===hero)rectangle(x+6,py-11,166,22,5,'#2072b4');
    text(j+1,x+16,py,16,j<3?gold:'#9eb6d3');
-   text(a===hero?'YOU':a.name,x+33,py,18,a===hero?cyan:'#fff','left');text(Math.floor(a.p),x+162,py,18,'#fff','right')
+   text(a.name,x+33,py,18,a===hero?cyan:a.human?'#fff':'#c4cfe0','left',0,'arena',100);text(Math.floor(a.p),x+162,py,18,'#fff','right')
   })
  }else if(units.length>1)text('1. '+ranked[0].name+'  '+Math.floor(ranked[0].p),w-20,92,20,gold,'right',4);
  if(!tiny){
@@ -370,9 +367,9 @@ function drawHUD(dt){
  for(let a of units){
   if(!onField(a)||!inView(a,1))continue;
   let x=sx(a.x),y=sz(a.z,3.5*size(a))-12,me=a===hero,s=scaleUI,ex=a.stage==='hold'||a.stage==='back',w=72*s;
-  let str=me?'YOU':a.name+'  '+Math.floor(a.p);
+  let str=me?a.name:a.name+'  '+Math.floor(a.p);
   if(a.mag)str='TRAPPED';else if(ex&&me)str='EXPOSED';else if(a.safe&&!me)str='SHIELD';
-  text(str,x,y,18*s,ex?gold:me?'white':'#fff','center',4);
+  text(str,x,y,18*s,ex?gold:me?cyan:'#fff','center',4,'arena',170*s);
   rectangle(x-w/2-2,y+11*s,w+4,8*s,4,'#09132c');rectangle(x-w/2,y+13*s,w*clamp(a.hp/health(a)),4*s,2,me?'#50ff97':'#ff615a');
   if(ex){
    let value=a.stage==='back'?a.time:a.time+recallTime(a);
@@ -413,61 +410,106 @@ function toggleScreen(){
  $('overlay').hidden=state==='menu'||state==='game';$('tools').hidden=!$('overlay').hidden;
  document.body.style.cursor=state==='game'?'none':'default';clearInput()
 }
-function selectMode(inc){
- selected=(selected+3+inc)%3;
- $('modeName').textContent=['QUICK CLASH','LONG RUN','ZEN GARDEN'][selected];$('modeDesc').textContent=['30 MIN   •   UP TO 22 BOTS','30 MIN   •   UP TO 30 BOTS','NO TIMER   •   SOLO'][selected];chime()
+const nameInput=$('playerName');
+function randomName(){
+ const prefixes=['Sky','Iron','Storm','Frost','Ember','Nova','Shadow','Bolt'];
+ const suffixes=['Knight','Wolf','Fox','Rider','Blade','Hawk','Lion','Bear'];
+ const pickName=list=>list[Math.floor(Math.random()*list.length)];
+ return pickName(prefixes)+pickName(suffixes)+Math.floor(10+Math.random()*90);
 }
+function showNameError(value){$('nameError').textContent=value;$('nameError').hidden=!value;nameInput.setAttribute('aria-invalid',String(!!value))}
+function setName(value){nameInput.value=value;showNameError('')}
+let savedName;try{savedName=localStorage.getItem('chain-player-name')}catch{}
+setName(protocol.normalizeName(savedName)||randomName());
+nameInput.addEventListener('input',()=>showNameError(''));
+$('randomName').onclick=()=>{setName(randomName());chime()};
 function selectSkin(inc){
  skin=(skin+inc+skins.length)%skins.length;dress(skin);$('skinCount').textContent=(skin+1)+' / '+skins.length;$('skinName').textContent=skins[skin][0].toUpperCase();chime(354+skin*25)
 }
-// Online rooms own the simulation. The client transmits controls and interpolates snapshots.
-let socket=null,online=false,token=null,playerId=0,round=0,metadata=null,latest=null,previous=null,snapshotAt=0;
-let reconnectTimer=0,reconnectSince=0,sequence=0,lastPacket=0;
+// The server owns combat and movement; the player gets immediate visual movement feedback.
+let socket=null,online=false,token=null,playerId=0,round=0,metadata=null,latest=null,previous=null,snapshotAt=0,snapshotInterval=50;
+let reconnectTimer=0,reconnectSince=0,sequence=0,lastPacket=0,pingMs=null,playerName='';
+let prediction=null,correctionX=0,correctionZ=0,inputHistory=[],lastTrail=0;
 function networkStatus(value){$('network').textContent=value;$('network').hidden=!value}
 function leaveOnline(){
- online=false;clearTimeout(reconnectTimer);reconnectSince=0;token=null;latest=previous=null;networkStatus('');
+ online=false;clearTimeout(reconnectTimer);reconnectSince=0;token=null;latest=previous=null;prediction=null;inputHistory=[];pingMs=null;networkStatus('');
  const ws=socket;socket=null;
  if(ws){if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:'leave'}));ws.close()}
 }
 function goHome(){leaveOnline();state='menu';toggleScreen();ctx.clearRect(0,0,W,H)}
-function localState(){
- ({units,targets,drops,hearts,remaining,elapsed,roundOver}=localSim);hero=units[0];stats=hero.stats;events=localSim.drainEvents();
+function advanceMovement(a,control,seconds){
+ for(let left=seconds;left>0.00001;){const dt=Math.min(1/60,left);predictMove(a,control.dx,control.dz,dt);left-=dt}
+}
+function reconcile(actual,initial,now){
+ const projected={...actual};
+ if(initial){inputHistory=[];correctionX=correctionZ=0;prediction=projected;return}
+ const index=inputHistory.findIndex(c=>c.seq===actual.ack);
+ if(index>=0){
+  const ack=inputHistory[index];inputHistory=inputHistory.slice(index);
+  if(onField(actual)){
+   let at=Math.max(now-180,ack.at+16),control=ack;
+   for(const cmd of inputHistory.slice(1)){
+    const end=Math.max(at,Math.min(now,cmd.at));advanceMovement(projected,control,(end-at)/1000);at=end;control=cmd;
+   }
+   advanceMovement(projected,input,Math.max(0,now-at)/1000);
+  }
+ }
+ if(!prediction||!onField(actual)||!onField(prediction)||dist(prediction,projected)>2.6){
+  prediction=projected;correctionX=correctionZ=0;return;
+ }
+ correctionX=projected.x-prediction.x;correctionZ=projected.z-prediction.z;
+ prediction={...projected,x:prediction.x,z:prediction.z,walk:prediction.walk};
 }
 function receiveState(data,initial=false){
- const next=protocol.unpack(data,metadata);
- previous=initial?next:latest;latest=next;snapshotAt=performance.now();
+ const now=performance.now(),next=protocol.unpack(data,metadata,initial?undefined:latest?.targets);
+ if(!initial&&snapshotAt)snapshotInterval=mix(snapshotInterval,clamp(now-snapshotAt,30,90),.2);
+ previous=initial?next:latest;latest=next;snapshotAt=now;
+ reconcile(next.units[playerId],initial,now);
  if(initial){renderState(true);assemble()}
 }
 function renderState(initial=false){
  if(!latest)return;
- const f=initial?1:clamp((performance.now()-snapshotAt)/50);
+ const f=initial?1:clamp((performance.now()-snapshotAt)/snapshotInterval);
  const blend=(a,b)=>{
-  if(!a||!b||a.dead>0||b.dead>0||dist(a,b)>3)return b;
+  if(!a||a===b||a.dead>0||b.dead>0||dist(a,b)>3)return b;
   return {...b,x:mix(a.x,b.x,f),z:mix(a.z,b.z,f)};
  };
  units=latest.units.map((a,i)=>{
   const old=previous?.units[i];
-  if(!old||old.human!==a.human||old.skin!==a.skin)return {...a};
+  if(i===playerId||!old||old.human!==a.human||old.skin!==a.skin||old.name!==a.name)return {...a};
   const b={...blend(old,a)};
   if(old.stage===a.stage&&['out','hold','back'].includes(a.stage)&&hypot(old.bx-a.bx,old.bz-a.bz)<8){b.bx=mix(old.bx,a.bx,f);b.bz=mix(old.bz,a.bz,f)}
   return b;
  });
  targets=latest.targets.map((a,i)=>blend(previous?.targets[i],a));
  ({drops,hearts,remaining,elapsed}=latest);hero=units[playerId];stats=hero.stats;
- if(state==='game'&&hero.stage==='ready'){hero.aimX=input.x;hero.aimZ=input.z}
+}
+function predictHero(dt){
+ if(!prediction||!onField(hero)||performance.now()-lastPacket>250||!socket||socket.readyState!==WebSocket.OPEN)return;
+ const amount=1-exp(-dt*13),x=correctionX*amount,z=correctionZ*amount;
+ prediction.x+=x;prediction.z+=z;correctionX-=x;correctionZ-=z;
+ advanceMovement(prediction,input,Math.min(dt,.05));
+ hero.x=prediction.x;hero.z=prediction.z;hero.vx=prediction.vx;hero.vz=prediction.vz;hero.walk=prediction.walk;
+ if(hero.stage==='ready'){hero.aimX=input.x;hero.aimZ=input.z}
 }
 function connect(){
  if(!online)return;
- const ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws');socket=ws;sequence=0;lastPacket=performance.now();
- ws.onopen=()=>{if(socket===ws)ws.send(JSON.stringify({type:'join',version:protocol.VERSION,mode,skin,token}))};
+ const ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws');socket=ws;ws.binaryType='arraybuffer';sequence=0;lastPacket=performance.now();inputHistory=[];
+ ws.onopen=()=>{if(socket===ws)ws.send(JSON.stringify({type:'join',version:protocol.VERSION,mode:'quick',skin,name:playerName,token}))};
  ws.onmessage=e=>{
   if(socket!==ws)return;lastPacket=performance.now();
-  let msg;try{msg=JSON.parse(e.data)}catch{ws.close();return}
-  if(msg.type==='error'){leaveOnline();state='connectError';modal('ARENA UNAVAILABLE',msg.message,'TRY AGAIN',true);return}
+  let msg;try{msg=typeof e.data==='string'?JSON.parse(e.data):protocol.decodeFrame(e.data)}catch{ws.close();return}
+  if(msg.type==='pong'){pingMs=pingMs===null?performance.now()-msg.t:mix(pingMs,performance.now()-msg.t,.3);return}
+  if(msg.type==='error'){
+   leaveOnline();state='connectError';
+   const action=msg.message.includes('updated')?'RELOAD':msg.message.includes('name')?'CHANGE NAME':'TRY AGAIN';
+   modal('ARENA UNAVAILABLE',msg.message,action,true);return;
+  }
   if(msg.type==='joined'){
    if(msg.version!==protocol.VERSION){leaveOnline();state='connectError';modal('UPDATE REQUIRED','Reload the page to use the current game version.','RELOAD',true);return}
    const first=state==='connecting';token=msg.token;playerId=msg.id;round=msg.round;metadata=msg.map;reconnectSince=0;
    state=first?'game':state;receiveState(msg.state,true);networkStatus('');if(first)toggleScreen();
+   ws.send(JSON.stringify({type:'ping',t:performance.now()}));
   }else if(msg.type==='reset'){
    round=msg.round;metadata=msg.map;receiveState(msg.state,true);events=[];toast='NEW ROUND  •  LAST RANK #'+msg.result.rank;toastTime=5;
   }else if(msg.type==='state'&&msg.round===round&&metadata){
@@ -475,30 +517,32 @@ function connect(){
   }
  };
  ws.onclose=()=>{
-  if(socket!==ws||!online)return;socket=null;clearInput();
+  if(socket!==ws||!online)return;socket=null;clearInput();prediction=null;inputHistory=[];
   if(!reconnectSince)reconnectSince=Date.now();
   if(Date.now()-reconnectSince>16000){leaveOnline();state='connectError';modal('CONNECTION LOST','Could not reconnect to the arena.','TRY AGAIN',true);return}
-  networkStatus('RECONNECTING…');reconnectTimer=setTimeout(connect,900+Math.random()*350);
+  networkStatus('RECONNECTING…');reconnectTimer=setTimeout(connect,650+Math.random()*250);
  };
  ws.onerror=()=>ws.close();
 }
 function sendInput(){
- if(!online||socket?.readyState!==WebSocket.OPEN||!token)return;
- if(socket.bufferedAmount>4096)return;
+ if(!online||socket?.readyState!==WebSocket.OPEN||!token||socket.bufferedAmount>4096)return;
  if(state!=='game')clearInput();
- socket.send(JSON.stringify([++sequence,input.dx,input.dz,input.x,input.z,input.attack,input.dash,input.gift]));
+ const seq=++sequence,at=performance.now();
+ socket.send(JSON.stringify([seq,input.dx,input.dz,input.x,input.z,input.attack,input.dash,input.gift]));
+ inputHistory.push({seq,at,dx:input.dx,dz:input.dz});if(inputHistory.length>64)inputHistory.shift();
  input.dash=input.gift=false;
 }
 setInterval(()=>{
  if(online&&socket&&performance.now()-lastPacket>8000){socket.close();return}
  sendInput();
-},1000/30);
+},1000/40);
+setInterval(()=>{if(online&&token&&socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'ping',t:performance.now()}))},2000);
 function start(){
- leaveOnline();unlock();chime(392);mode=['blitz','wild','chill'][selected];pointer={x:W*.702,y:H*.45};events=[];acc=0;
- if(mode==='chill'){
-  localSim.reset(mode,skin,true);localState();assemble();state='game';toggleScreen();arenaScene(0);return;
- }
- online=true;token=null;metadata=null;state='connecting';modal('CONNECTING','Finding your online arena…','CANCEL',true);connect();
+ playerName=protocol.normalizeName(nameInput.value);
+ if(!playerName){showNameError('Enter 1–16 letters, numbers or simple punctuation.');nameInput.focus();return}
+ setName(playerName);try{localStorage.setItem('chain-player-name',playerName)}catch{}
+ leaveOnline();unlock();chime(392);pointer={x:W*.702,y:H*.45};events=[];
+ online=true;token=null;metadata=null;state='connecting';modal('CONNECTING','Joining Quick Game…','CANCEL',true);connect();
 }
 function modal(heading,msg,resume,home){
  $('heading').textContent=heading;$('message').innerHTML=msg;$('resume').textContent=resume;$('home').hidden=!home;toggleScreen()
@@ -506,19 +550,23 @@ function modal(heading,msg,resume,home){
 function pause(){
  if(state!=='game')return;pausedFrom=state;state='pause';
  const powerInfo='<div class="weaponStats"><span>SIZE <b>'+Math.floor(radius(hero)*100/MAX_RADIUS)+'%</b></span><span>DMG <b>'+Math.floor(impact(hero))+'</b></span><span>RANGE <b>'+reach(hero).toFixed(1)+'</b></span></div>';
- modal(online?'MENU • ARENA LIVE':'PAUSED','<b>'+Math.floor(hero.p)+' POWER &nbsp; • &nbsp; '+stats.kills+' KOs</b>'+powerInfo+(hero.p>360&&drySpell(hero)>0?'<p dir="rtl"><strong>הכוח דועך מהר יותר.</strong> חיסול יריב יחזיר את הדעיכה לקצב הרגיל למשך 40 שניות.</p>':'')+(online?'<p>The arena continues while this menu is open.</p>':'<p dir="rtl">אפשר להמשיך מאותה נקודה. חזרה לתפריט תסיים את הסיבוב.</p>'),'RESUME',true)
+ modal('MENU • ARENA LIVE','<b>'+Math.floor(hero.p)+' POWER &nbsp; • &nbsp; '+stats.kills+' KOs</b>'+powerInfo+(hero.p>360&&drySpell(hero)>0?'<p dir="rtl"><strong>הכוח דועך מהר יותר.</strong> חיסול יריב יחזיר את הדעיכה לקצב הרגיל למשך 40 שניות.</p>':'')+'<p>The arena continues while this menu is open.</p>','RESUME',true)
 }
 function help(){
  pausedFrom=state;state='help';
- modal('HOW TO PLAY','<div dir="rtl"><p><strong>המטרה</strong> היא לסיים עם הכי הרבה כוח. שוברים ארגזים, פוגעים ביצורים הכתומים ואוספים גבישים. החביות האדומות מתפוצצות ועלולות לפגוע גם בך.</p><p><strong>הכיכר</strong> מסומנת בזהב במפה הקטנה. יש בה יותר משאבים ומקום לזריקות גדולות. בשוליים אפשר לתפוס מחסה מאחורי עצים ובתים. אם אין מקום לכדור ענק, שטח הפגיעה שלו מצטמצם לאותה זריקה. בהשהיה אפשר לראות את גודל הכדור, הנזק והטווח.</p><p><strong>תנועה</strong> עם WASD או החצים. מכוונים עם העכבר וזורקים בלחיצה שמאלית. החזקה לזריקות חוזרות. במגע גוררים מכפתור AIM ומשחררים, או מקישים לכיוון אוטומטי.</p><p><strong>רווח</strong> להתחמקות מהקו האדום. הכדור החוזר פוגע בחצי נזק. זוז הצידה כדי לשנות את מסלול החזרה. נשק כבד מאט מעט את ההליכה ומגדיל את הטווח. נקודות זהובות מציגות את המשך הזריקה אחרי ריקושט. החל מ־110 כוח העמודים התכולים לוכדים כדורים ומפזרים חלק מהכוח שלהם.</p><p><strong>Q</strong> זורק כוח במתנה או כפיתיון, החל מ־15 כוח. אחרי הפסד חוזרים אוטומטית עם פחות כוח. הסקינים קוסמטיים בלבד.</p><p>ככל שגדלים, מטרות קלות מעניקות פחות כוח. מעל 360 כוח, אחרי 40 שניות ללא חיסול יריב, מופיע חץ ליד הכוח והדעיכה מתחזקת בהדרגה. חיסול עוצר את התוספת לדעיכה. במצב הסולו חלה רק הדעיכה הרגילה. מטבעות זהב נופלים מאבירים שהובסו. לב אדום מחזיר עד רבע מהחיים המרביים. כשהחיים מלאים הלב נשאר במפה.</p></div>','GOT IT',false)
+ modal('HOW TO PLAY','<div dir="rtl"><p><strong>המטרה</strong> היא לסיים עם הכי הרבה כוח. שוברים ארגזים, פוגעים ביצורים הכתומים ואוספים גבישים. החביות האדומות מתפוצצות ועלולות לפגוע גם בך.</p><p><strong>הכיכר</strong> מסומנת בזהב במפה הקטנה. יש בה יותר משאבים ומקום לזריקות גדולות. בשוליים אפשר לתפוס מחסה מאחורי עצים ובתים. אם אין מקום לכדור ענק, שטח הפגיעה שלו מצטמצם לאותה זריקה. בהשהיה אפשר לראות את גודל הכדור, הנזק והטווח.</p><p><strong>תנועה</strong> עם WASD או החצים. מכוונים עם העכבר וזורקים בלחיצה שמאלית. החזקה לזריקות חוזרות. במגע גוררים מכפתור AIM ומשחררים, או מקישים לכיוון אוטומטי.</p><p><strong>רווח</strong> להתחמקות מהקו האדום. הכדור החוזר פוגע בחצי נזק. זוז הצידה כדי לשנות את מסלול החזרה. נשק כבד מאט מעט את ההליכה ומגדיל את הטווח. נקודות זהובות מציגות את המשך הזריקה אחרי ריקושט. החל מ־110 כוח העמודים התכולים לוכדים כדורים ומפזרים חלק מהכוח שלהם.</p><p><strong>Q</strong> זורק כוח במתנה או כפיתיון, החל מ־15 כוח. אחרי הפסד חוזרים אוטומטית עם פחות כוח. הסקינים קוסמטיים בלבד.</p><p>ככל שגדלים, מטרות קלות מעניקות פחות כוח. מעל 360 כוח, אחרי 40 שניות ללא חיסול יריב, מופיע חץ ליד הכוח והדעיכה מתחזקת בהדרגה. חיסול עוצר את התוספת לדעיכה. מטבעות זהב נופלים מאבירים שהובסו. לב אדום מחזיר עד רבע מהחיים המרביים. כשהחיים מלאים הלב נשאר במפה.</p></div>','GOT IT',false)
 }
-function endRound(){
- state='end';let pos=1+units.filter(a=>a.p>hero.p).length;
- modal(pos===1?'VICTORY!':'ROUND OVER','<b>RANK #'+pos+' &nbsp; • &nbsp; '+Math.floor(hero.p)+' POWER</b><br>Peak power &nbsp; '+Math.floor(stats.peak)+'<br>Knockouts &nbsp; '+stats.kills+'<br>Smashed &nbsp; '+stats.broken+'<br>Best combo &nbsp; ×'+stats.combo,'PLAY AGAIN',true);chime()
+function resume(){
+ if(state==='connecting')return goHome();
+ if(state==='connectError'){
+  if($('resume').textContent==='RELOAD')return location.reload();
+  if($('resume').textContent==='CHANGE NAME'){goHome();nameInput.focus();return}
+  return start();
+ }
+ state=pausedFrom;toggleScreen();
 }
-function resume(){if(state==='connecting')return goHome();if(state==='connectError'){if($('resume').textContent==='RELOAD')return location.reload();return start()}if(state==='end')return start();state=pausedFrom;toggleScreen()}
 document.addEventListener('click',e=>{if(e.target.closest('button'))e.target.closest('button').blur()});
-$('play').onclick=start;$('modeBack').onclick=()=>selectMode(-1);$('modeNext').onclick=()=>selectMode(1);
+$('play').onclick=start;
 $('prev').onclick=()=>selectSkin(-1);$('next').onclick=()=>selectSkin(1);
 $('pause').onclick=pause;$('help').onclick=help;$('resume').onclick=resume;
 $('home').onclick=goHome;
@@ -526,6 +574,7 @@ $('sound').onclick=()=>{muted=!muted;$('waves').setAttribute('d',muted?'M17 9L23
 onkeydown=e=>{
  if(e.code==='Escape'&&!e.repeat){if(state==='game')pause();else if(state==='pause'||state==='help')resume();return}
  if(e.target.tagName==='BUTTON'&&e.code==='Enter')return;
+ if(e.target===nameInput&&e.code!=='Enter')return;
  if(state==='menu'&&e.code==='Enter'){e.preventDefault();start();return}
  if(state!=='game')return;
  if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyQ','KeyF'].includes(e.code))e.preventDefault();
@@ -555,20 +604,22 @@ dragPad('stick',(x,z,w)=>{let d=max(hypot(x,z),w*.33);stick.x=x/d;stick.z=z/d;
  $('stick').firstElementChild.style.transform='translate('+x/d*w*.31+'px,'+z/d*w*.31+'px)'},()=>{stick={x:0,z:0};$('stick').firstElementChild.style.transform=''});
 dragPad('fire',(x,z,w)=>{if(hypot(x,z)>w*.18){aiming=true;aim(x,z/sy)}},()=>{aiming=false;buffer=.194});
 $('dash').onpointerdown=()=>input.dash=true;$('gift').onpointerdown=()=>input.gift=true;
-let prev=performance.now(),acc=0;
+let prev=performance.now();
 function frame(now){
  let dt=clamp((now-prev)/1000,0,.107);prev=now;clock+=dt;
  if(state==='menu')menuScene();
  if(state==='game'){
-  if(online){
-   renderState();readInput(dt);effects();arenaScene(dt);
-  }else{
-   if(stop>0)stop-=dt;
-   else{acc+=dt;readInput(dt);Object.assign(hero.input,input);
-    while(acc>=1/60){localSim.tick(1/60);acc-=1/60;input.dash=input.gift=false}
-    localState();effects();
-   }
-   arenaScene(dt);if(roundOver)endRound();
+  renderState();readInput(dt);predictHero(dt);effects();
+  if(clock-lastTrail>1/40){
+   lastTrail=clock;
+   for(const a of units)if(onField(a)&&['out','back'].includes(a.stage)&&dist(hero,{x:a.bx,z:a.bz})<24)shower({x:a.bx,z:a.bz},1,skins[a.skin][2],.53);
+  }
+  arenaScene(dt);
+  qualityTime+=dt;qualityFrames++;
+  if(qualityTime>=2){
+   const fps=qualityFrames/qualityTime,next=fps<38?max(.65,quality*.85):fps>55?min(1,quality+.05):quality;
+   if(next!==quality){quality=next;dpr=min(devicePixelRatio,1.5,2100/W)*quality;renderer.setPixelRatio(dpr)}
+   qualityTime=qualityFrames=0;
   }
  }
  requestAnimationFrame(frame)
